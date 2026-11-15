@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#f7f5f2" />
+    <title>妆研室 · AI 人脸试妆</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Noto+Serif+SC:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="styles.css" />
+    <script defer src="app.js"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="#" aria-label="妆研室首页"><span class="brand-mark">妆</span><span>妆研室</span></a>
+      <div class="topbar-center"><span class="live-dot"></span> 本地人脸试妆 <span class="topbar-divider">·</span> 照片不会上传</div>
+      <a class="topbar-link" href="#privacy">隐私说明 <span aria-hidden="true">↗</span></a>
+    </header>
+
+    <main>
+      <section class="intro">
+        <div>
+          <div class="eyebrow"><span></span> YOUR PERSONAL VIRTUAL MAKEUP STUDIO</div>
+          <h1>把喜欢的妆，<em>试在自己脸上。</em></h1>
+          <p>上传一张正脸照片，看看不同妆容上脸的样子。选中的妆容会直接叠加在你的照片上。</p>
+        </div>
+        <div class="intro-note"><span class="spark">✳</span><span>一张正脸照<br />发现你的风格</span></div>
+      </section>
+
+      <section class="workbench" aria-label="人脸试妆工作台">
+        <div class="preview-panel">
+          <div class="preview-toolbar">
+            <div class="preview-title"><span class="toolbar-icon">✳</span><div><strong>实时试妆镜</strong><small>MAKEUP PREVIEW</small></div></div>
+            <div class="preview-actions">
+              <button class="text-button" id="compare-button" type="button" disabled aria-pressed="false"><span>◐</span> 对比原图</button>
+              <button class="text-button" id="replace-button" type="button" hidden>换一张</button>
+              <button class="icon-button" id="remove-button" type="button" hidden aria-label="移除照片">×</button>
+            </div>
+          </div>
+          <div class="preview-stage" id="drop-zone">
+            <canvas id="makeup-canvas" aria-label="妆容实时预览"></canvas>
+            <div class="empty-state" id="empty-state">
+              <div class="empty-portrait" aria-hidden="true">
+                <svg viewBox="0 0 180 220" role="presentation">
+                  <ellipse cx="90" cy="197" rx="66" ry="33" fill="#e7d2c8"/>
+                  <path d="M37 213c4-39 25-53 53-53s49 14 53 53" fill="#9c7e75"/>
+                  <path d="M49 85c0-44 20-66 44-66 30 0 45 26 40 77l-8 39c-7 25-21 39-38 39s-35-16-41-42z" fill="#eac4ad"/>
+                  <path d="M48 91C33 38 62 12 96 13c37 1 54 28 44 82l-12-33-10-22c-16 13-38 18-61 16z" fill="#55433f"/>
+                  <path d="M69 94q9-8 19 0M101 94q9-8 19 0" fill="none" stroke="#75534d" stroke-width="3" stroke-linecap="round"/>
+                  <path d="M69 108q9 7 18 0M102 108q9 7 18 0" fill="none" stroke="#72524c" stroke-width="2.5" stroke-linecap="round"/>
+                  <path d="M95 108l-3 22 8 2" fill="none" stroke="#c58e7a" stroke-width="2" stroke-linecap="round"/>
+                  <ellipse cx="72" cy="132" rx="12" ry="6" fill="#d78a89" opacity=".3"/><ellipse cx="117" cy="132" rx="12" ry="6" fill="#d78a89" opacity=".3"/>
+                  <path d="M84 149q7-5 14 0-7 8-14 0" fill="#ad6668"/>
+                </svg>
+              </div>
+              <span class="empty-kicker">YOUR PHOTO, YOUR LOOK</span>
+              <h2>先放一張正臉照片</h2>
+              <p>光線明亮、正面看鏡頭，效果會更自然。</p>
+              <label class="upload-button" for="photo-input"><span>＋</span> 上传我的照片</label>
+              <input id="photo-input" type="file" accept="image/*" />
+              <span class="upload-limit">支持 JPG、PNG、WEBP · 仅在本机处理</span>
+            </div>
+            <div class="loading-state" id="loading-state" hidden aria-live="polite"><span class="loader"></span><strong>正在识别人脸</strong><span>照片只在本机分析，请稍候</span></div>
+            <div class="stage-status" id="stage-status" hidden role="status" aria-live="polite"><span class="live-dot"></span><span id="status-text">已识别人脸</span></div>
+          </div>
+          <div class="preview-footer">
+            <span class="privacy-lock">⌑ <span>照片仅在当前浏览器本地处理</span></span>
+            <span class="preview-hint" id="preview-hint">上传后自动识别人脸关键点</span>
+          </div>
+          <div class="detail-controls" id="detail-controls" hidden>
+            <section class="detail-control-group" aria-labelledby="eyeliner-adjust-title">
+              <div class="manual-heading"><strong id="eyeliner-adjust-title">眼线位置</strong><span>单独微调，不影响口红</span></div>
+              <label>左右位置<input type="range" id="eyeliner-x" min="-15" max="15" value="0" /></label>
+              <label>上下位置<input type="range" id="eyeliner-y" min="-15" max="15" value="0" /></label>
+            </section>
+            <section class="detail-control-group" aria-labelledby="lip-adjust-title">
+              <div class="manual-heading"><strong id="lip-adjust-title">口红位置</strong><span>单独微调，不影响眼线</span></div>
+              <label>左右位置<input type="range" id="lip-x" min="-15" max="15" value="0" /></label>
+              <label>上下位置<input type="range" id="lip-y" min="-15" max="15" value="0" /></label>
+            </section>
+          </div>
+        </div>
+
+        <aside class="looks-panel">
+          <div class="looks-heading">
+            <div class="eyebrow"><span></span> THE LOOKBOOK</div>
+            <div class="looks-title-row"><h2>为你挑的妆</h2><span class="look-count" id="look-count">01 — 04</span></div>
+            <p id="recommendation-copy">根据脸部比例，为你推荐不同风格。点选妆容即可上脸预览。</p>
+          </div>
+          <div class="look-list" id="look-list"></div>
+          <div class="feature-card">
+            <span class="feature-symbol">✦</span>
+            <div><small>FACE SHAPE NOTES</small><strong id="feature-title">等你上传照片</strong><p id="feature-copy">识别脸部轮廓后，会为你整理适合尝试的妆容方向。</p></div>
+          </div>
+          <p class="model-note">AI 人脸关键点在本机识别 · 妆效为示意叠加</p>
+        </aside>
+      </section>
+
+      <section class="bottom-note" id="privacy">
+        <span class="bottom-mark">妆</span>
+        <div><strong>你的照片，只属于你。</strong><p>人脸关键点分析和妆容预览均在浏览器本地运行；本页面不会上传或保存你的照片。妆效是视觉试妆参考，不代表专业化妆或肤色诊断。</p></div>
+        <span class="privacy-badge">⌑ &nbsp;LOCAL ONLY</span>
+      </section>
+    </main>
+    <footer><span>妆研室 <i>·</i> 为每一种美而做</span><span>MAKEUP, YOUR WAY.</span></footer>
+  </body>
+</html>
