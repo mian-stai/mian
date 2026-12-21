@@ -1,0 +1,575 @@
+# -*- coding: utf-8 -*-
+"""
+智能美妆顾问 - Beauty AI Advisor
+运行：python beauty_ai_advisor.py
+访问：http://127.0.0.1:5000
+依赖：pip install mediapipe opencv-python numpy flask
+"""
+
+import base64
+from dataclasses import dataclass
+from typing import Tuple
+
+import cv2
+import numpy as np
+import mediapipe as mp
+from flask import Flask, request, jsonify, render_template_string
+
+# ============================================================
+# 一、数据结构
+# ============================================================
+
+@dataclass
+class FacialFeatures:
+    face_shape: str
+    eye_shape: str
+    lip_shape: str
+    nose_shape: str
+    brow_shape: str
+    skin_tone: str
+    face_width_ratio: float
+    eye_distance_ratio: float
+    lip_width_ratio: float
+    face_angle: str
+
+
+@dataclass
+class MakeupRecommendation:
+    foundation: str
+    eyebrow: str
+    eye_makeup: str
+    blush: str
+    lipstick: str
+    contour: str
+    highlight: str
+    overall_style: str
+
+
+# ============================================================
+# 二、面部特征分析器
+# ============================================================
+
+class FaceAnalyzer:
+    def __init__(self):
+        self.mp_face_mesh = mp.solutions.face_mesh
+        self.face_mesh = self.mp_face_mesh.FaceMesh(
+            static_image_mode=True,
+            max_num_faces=1,
+            refine_landmarks=True,
+            min_detection_confidence=0.5
+        )
+
+    def analyze(self, image: np.ndarray) -> Tuple[FacialFeatures, np.ndarray]:
+        image_rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+        results = self.face_mesh.process(image_rgb)
+
+        if not results.multi_face_landmarks:
+            raise ValueError("未检测到人脸，请上传正面、光线充足、无遮挡的素颜照片")
+
+        landmarks = results.multi_face_landmarks[0].landmark
+        h, w = image.shape[:2]
+        points = [(int(lm.x * w), int(lm.y * h)) for lm in landmarks]
+
+        features = FacialFeatures(
+            face_shape=self._detect_face_shape(points),
+            eye_shape=self._detect_eye_shape(points),
+            lip_shape=self._detect_lip_shape(points),
+            nose_shape=self._detect_nose_shape(points),
+            brow_shape=self._detect_brow_shape(points),
+            skin_tone=self._detect_skin_tone(image, points),
+            face_width_ratio=round(self._calc_face_width_ratio(points), 3),
+            eye_distance_ratio=round(self._calc_eye_distance_ratio(points), 3),
+            lip_width_ratio=round(self._calc_lip_width_ratio(points), 3),
+            face_angle=self._detect_face_angle(points),
+        )
+        annotated = self._draw_landmarks(image, points)
+        return features, annotated
+
+    def _detect_face_shape(self, pts) -> str:
+        face_width = self._dist(pts[234], pts[454])
+        face_height = self._dist(pts[10], pts[152])
+        cheekbone_w = self._dist(pts[127], pts[356])
+        jaw_width = self._dist(pts[58], pts[288])
+        forehead_w = self._dist(pts[70], pts[300])
+
+        hw_ratio = face_height / max(face_width, 1e-6)
+        jaw_ratio = jaw_width / max(face_width, 1e-6)
+        forehead_ratio = forehead_w / max(face_width, 1e-6)
+        cheek_ratio = cheekbone_w / max(face_width, 1e-6)
+
+        if hw_ratio > 1.5:
+            return "长形脸"
+        if hw_ratio < 1.25 and jaw_ratio > 0.82:
+            return "圆形脸"
+        if jaw_ratio > 0.88 and abs(forehead_ratio - jaw_ratio) < 0.12:
+            return "方形脸"
+        if forehead_ratio > 0.88 and jaw_ratio < 0.72:
+            return "心形脸"
+        if cheek_ratio > 0.94 and jaw_ratio < 0.78:
+            return "菱形脸"
+        return "椭圆脸"
+
+    def _detect_eye_shape(self, pts) -> str:
+        l_w = self._dist(pts[33], pts[133])
+        l_h = self._dist(pts[159], pts[145])
+        r_w = self._dist(pts[362], pts[263])
+        r_h = self._dist(pts[386], pts[374])
+        ratio = ((l_h / max(l_w, 1e-6)) + (r_h / max(r_w, 1e-6))) / 2
+
+        l_tilt = pts[133][1] - pts[33][1]
+        r_tilt = pts[263][1] - pts[362][1]
+        tilt = (l_tilt + r_tilt) / 2
+
+        if ratio > 0.45:
+            return "圆眼"
+        if tilt < -3:
+            return "上挑眼（丹凤眼）"
+        if tilt > 3:
+            return "下垂眼"
+        if ratio < 0.30:
+            return "细长眼"
+        return "杏仁眼"
+
+    def _detect_lip_shape(self, pts) -> str:
+        lip_width = self._dist(pts[61], pts[291])
+        upper_h = self._dist(pts[0], pts[13])
+        lower_h = self._dist(pts[13], pts[17])
+        ratio = (upper_h + lower_h) / max(lip_width, 1e-6)
+        cupid = abs(pts[40][1] - pts[0][1]) + abs(pts[311][1] - pts[0][1])
+
+        if ratio > 0.55:
+            return "厚唇"
+        if ratio < 0.35:
+            return "薄唇"
+        if cupid > 5:
+            return "弓形唇"
+        return "自然唇"
+
+    def _detect_nose_shape(self, pts) -> str:
+        bridge = self._dist(pts[168], pts[6])
+        width = self._dist(pts[98], pts[327])
+        ratio = bridge / max(width, 1e-6)
+
+        if ratio > 2.0:
+            return "高鼻梁"
+        if ratio < 1.3:
+            return "塌鼻梁"
+        if width > 55:
+            return "宽鼻翼"
+        return "标准鼻"
+
+    def _detect_brow_shape(self, pts) -> str:
+        l_peak = pts[63][1] - pts[70][1]
+        r_peak = pts[293][1] - pts[300][1]
+        peak = (l_peak + r_peak) / 2
+        l_thick = self._dist(pts[63], pts[107])
+        r_thick = self._dist(pts[293], pts[336])
+        thick = (l_thick + r_thick) / 2
+
+        if peak < -8:
+            return "挑眉"
+        if abs(peak) < 4:
+            return "平眉"
+        if thick > 12:
+            return "粗眉"
+        if thick < 6:
+            return "细眉"
+        return "弯眉"
+
+    def _detect_skin_tone(self, image, pts) -> str:
+        samples = []
+        for cx, cy in [pts[132], pts[361]]:
+            region = image[max(0, cy - 10):cy + 10, max(0, cx - 10):cx + 10]
+            if region.size > 0:
+                samples.append(region.mean(axis=(0, 1)))
+
+        if not samples:
+            return "自然肤色"
+
+        b, g, r = np.mean(samples, axis=0)
+        brightness = (r + g + b) / 3
+        warmth = r - b
+
+        if brightness > 200 and warmth < 20:
+            return "冷白皮"
+        if brightness > 200:
+            return "暖白皮"
+        if brightness > 150:
+            return "自然肤色"
+        if brightness > 100:
+            return "小麦肤色"
+        return "深色肤色"
+
+    def _detect_face_angle(self, pts) -> str:
+        left_edge = pts[234][0]
+        right_edge = pts[454][0]
+        center = (left_edge + right_edge) / 2
+        nose_x = pts[1][0]
+        offset = (nose_x - center) / max(right_edge - left_edge, 1e-6)
+
+        if offset < -0.06:
+            return "偏左"
+        if offset > 0.06:
+            return "偏右"
+        return "正面"
+
+    @staticmethod
+    def _dist(p1, p2) -> float:
+        return float(np.sqrt((p1[0] - p2[0]) ** 2 + (p1[1] - p2[1]) ** 2))
+
+    def _calc_face_width_ratio(self, pts) -> float:
+        return self._dist(pts[234], pts[454]) / max(self._dist(pts[10], pts[152]), 1e-6)
+
+    def _calc_eye_distance_ratio(self, pts) -> float:
+        return self._dist(pts[133], pts[362]) / max(self._dist(pts[234], pts[454]), 1e-6)
+
+    def _calc_lip_width_ratio(self, pts) -> float:
+        return self._dist(pts[61], pts[291]) / max(self._dist(pts[234], pts[454]), 1e-6)
+
+    def _draw_landmarks(self, image, pts) -> np.ndarray:
+        canvas = image.copy()
+        for x, y in pts:
+            cv2.circle(canvas, (x, y), 1, (0, 255, 0), -1)
+        return canvas
+
+
+# ============================================================
+# 三、妆容推荐引擎
+# ============================================================
+
+class MakeupRecommender:
+    def recommend(self, f: FacialFeatures) -> MakeupRecommendation:
+        return MakeupRecommendation(
+            foundation=self._foundation(f),
+            eyebrow=self._eyebrow(f),
+            eye_makeup=self._eye_makeup(f),
+            blush=self._blush(f),
+            lipstick=self._lipstick(f),
+            contour=self._contour(f),
+            highlight=self._highlight(f),
+            overall_style=self._overall_style(f),
+        )
+
+    def _foundation(self, f: FacialFeatures) -> str:
+        tone = {
+            "冷白皮": "冷调粉底（如 NARS Siberia、雅诗兰黛 1C0），避免偏黄底妆显脏",
+            "暖白皮": "暖调粉底（如 NARS Punjab、雅诗兰黛 2W0），打造自然暖光感",
+            "自然肤色": "中性调粉底（如 NARS Deauville、雅诗兰黛 2N0），最贴合本色",
+            "小麦肤色": "深暖调粉底（如 NARS Barcelona），切忌选太白导致假面",
+            "深色肤色": "深色调粉底，务必与颈部色差一致",
+        }.get(f.skin_tone, "选择与颈部颜色一致的粉底")
+
+        extra = {
+            "圆形脸": "脸侧用深一号粉底修容，视觉收窄脸型",
+            "方形脸": "下颌线轻扫深色粉底，柔化棱角",
+            "长形脸": "发际线与下巴处轻压深色，缩短脸长",
+            "心形脸": "额头两侧略加深，平衡上宽下窄",
+            "菱形脸": "颧骨最高点轻压深色，柔化骨感",
+            "椭圆脸": "脸型百搭，均匀上妆即可",
+        }.get(f.face_shape, "")
+        return f"{tone}。{extra}。"
+
+    def _eyebrow(self, f: FacialFeatures) -> str:
+        shape = {
+            "圆形脸": "高挑眉形，拉长纵向线条，眉峰略靠后，颜色选深棕/灰棕",
+            "方形脸": "圆润弯眉，柔化棱角，避免平直眉，眉尾自然下垂",
+            "长形脸": "平直眉，缩短脸部视觉长度，眉形不宜过长",
+            "心形脸": "柔和弯眉，平衡宽额头，眉尾略下垂，颜色选浅棕",
+            "菱形脸": "弧度适中的弯眉，柔和颧骨，眉峰不宜尖锐",
+            "椭圆脸": "百搭脸型，自然弯眉或微挑眉均可自由发挥",
+        }.get(f.face_shape, "自然弯眉")
+
+        extra = {
+            "细眉": "原生眉偏细，建议眉粉填充加粗，打造毛流感",
+            "粗眉": "原生眉较粗，用遮瑕修饰边缘让眉形更精致",
+            "挑眉": "眉峰已高，日常可稍微填平眉峰，显得柔和",
+            "平眉": "眉形平直，可在眉峰处轻扫加深，增加立体感",
+            "弯眉": "眉形自然，顺着原生眉形填充即可",
+        }.get(f.brow_shape, "")
+        return f"{shape}。{extra}。"
+
+    def _eye_makeup(self, f: FacialFeatures) -> str:
+        return {
+            "圆眼": "拉长眼线，眼影横向晕染，眼尾加深打造深邃感；避免圆形眼影加重圆眼",
+            "杏仁眼": "万能眼型！大地色渐变、粉色系温柔妆、烟熏妆都适合",
+            "上挑眼（丹凤眼）": "平拉眼线，眼影重心在眼中到眼尾，珠光提亮眼中，避免过度上挑",
+            "下垂眼": "上扬眼线，眼影上挑晕染提拉眼尾；重点夹翘外眼角睫毛",
+            "细长眼": "圆形眼影晕染，上下眼线都画增加纵向高度；卧蚕提亮放大双眼",
+        }.get(f.eye_shape, "自然大地色眼影，日常百搭")
+
+    def _blush(self, f: FacialFeatures) -> str:
+        pos = {
+            "圆形脸": "从颧骨向太阳穴斜向上45°扫，避免圆形打法拉宽脸型",
+            "方形脸": "打在颧骨最高处打圈晕染，柔化棱角",
+            "长形脸": "横向打在苹果肌上呈水平方向，缩短脸部视觉长度",
+            "心形脸": "打在颧骨偏下方，平衡较宽的额头",
+            "菱形脸": "打在颧骨中央圆形晕染，柔和颧骨线条",
+            "椭圆脸": "苹果肌打圈或斜向上扫均可",
+        }.get(f.face_shape, "苹果肌打圈晕染")
+
+        color = {
+            "冷白皮": "浅粉、玫瑰粉、浆果色",
+            "暖白皮": "蜜桃色、珊瑚色、杏色",
+            "自然肤色": "豆沙色、奶茶色、橘粉色",
+            "小麦肤色": "砖红色、焦糖色、橘棕色",
+            "深色肤色": "深砖红、酒红、古铜色",
+        }.get(f.skin_tone, "豆沙色")
+        return f"位置：{pos}。推荐色号：{color}。"
+
+    def _lipstick(self, f: FacialFeatures) -> str:
+        shape = {
+            "薄唇": "先用唇线笔向外扩1mm勾勒，再涂口红；亮色系增加饱满感，避免哑光深色",
+            "厚唇": "唇形饱满是优势，可涂满打造性感唇，或用唇线笔内收缩小；推荐丝绒/哑光质地",
+            "弓形唇": "唇峰明显，涂满整个唇部突出M字唇峰；丝绒质地精致感满分",
+            "自然唇": "万能唇型，日常豆沙/奶茶色，约会正红/番茄色",
+        }.get(f.lip_shape, "豆沙色日常百搭")
+
+        color = {
+            "冷白皮": "蓝调正红、玫红、浆果色、冷调豆沙",
+            "暖白皮": "橘调红、番茄色、珊瑚色、奶茶色",
+            "自然肤色": "豆沙色、砖红色、玫瑰棕",
+            "小麦肤色": "砖红色、红棕色、吃土色、脏橘色",
+            "深色肤色": "酒红、深棕红、紫调红",
+        }.get(f.skin_tone, "豆沙色")
+        return f"{shape} 推荐色号：{color}。"
+
+    def _contour(self, f: FacialFeatures) -> str:
+        return {
+            "圆形脸": "重点修容：耳际到下颌线、下颌角。提亮：额头中央、鼻梁、下巴",
+            "方形脸": "重点修容：额头两侧、下颌角。提亮：额头中央、鼻梁、苹果肌",
+            "长形脸": "重点修容：发际线、下巴底端。提亮：苹果肌、鼻梁中段。避免纵向修容",
+            "心形脸": "重点修容：额头两侧、颧骨上方。提亮：下巴、苹果肌下方",
+            "菱形脸": "重点修容：颧骨最高处。提亮：额头两侧、太阳穴、下巴",
+            "椭圆脸": "轻微修容即可，脸侧与鼻侧轻扫增加立体感",
+        }.get(f.face_shape, "日常轻修容即可")
+
+    def _highlight(self, f: FacialFeatures) -> str:
+        base = "高光位置：眉骨下方、鼻梁（细窄一条）、唇珠、下巴中央、颧骨最高点"
+        if f.skin_tone in ("冷白皮", "暖白皮"):
+            return base + "。白皙肤色选香槟色、珍珠白等细腻珠光，少量多次避免油光感"
+        if f.skin_tone in ("小麦肤色", "深色肤色"):
+            return base + "。健康肤色选古铜色、金棕色高光，比白色系更自然高级"
+        return base + "。自然肤色选香槟金，日常不突兀"
+
+    def _overall_style(self, f: FacialFeatures) -> str:
+        style_map = {
+            ("圆形脸", "圆眼"): "甜美减龄风：粉嫩色系 + 圆眼放大妆 + 高挑眉拉长脸型",
+            ("方形脸", "杏仁眼"): "高级大气风：大地色 + 柔雾妆效 + 弯眉柔化棱角",
+            ("长形脸", "细长眼"): "清冷气质风：横向腮红 + 平直眉 + 卧蚕提亮",
+            ("心形脸", "圆眼"): "少女感妆容：浅粉系 + 苹果肌腮红 + 自然弯眉",
+            ("菱形脸", "杏仁眼"): "精致骨感风：柔和修容 + 暖调眼影 + 圆润唇妆",
+            ("椭圆脸", "杏仁眼"): "全能女神风：任何妆容都能驾驭，大胆尝试不同风格",
+        }
+        style = style_map.get((f.face_shape, f.eye_shape))
+        if style:
+            return style
+        return f"推荐风格：{f.face_shape}适配妆容 + {f.eye_shape}眼妆 + {f.skin_tone}专属色系，整体自然协调为主"# ============================================================
+# 四、Flask 应用
+# ============================================================
+
+app = Flask(__name__)
+analyzer = FaceAnalyzer()
+recommender = MakeupRecommender()
+
+
+@app.route("/")
+def index():
+    return render_template_string(HTML_PAGE)
+
+
+@app.route("/api/analyze", methods=["POST"])
+def api_analyze():
+    try:
+        file = request.files.get("image")
+        if file is None:
+            return jsonify({"error": "未收到图片"}), 400
+
+        npimg = np.frombuffer(file.read(), np.uint8)
+        image = cv2.imdecode(npimg, cv2.IMREAD_COLOR)
+        if image is None:
+            return jsonify({"error": "图片解码失败，请上传 JPG/PNG 格式"}), 400
+
+        features, annotated = analyzer.analyze(image)
+        rec = recommender.recommend(features)
+
+        ok, buf = cv2.imencode(".jpg", annotated, [cv2.IMWRITE_JPEG_QUALITY, 85])
+        annotated_b64 = base64.b64encode(buf).decode("utf-8") if ok else ""
+
+        return jsonify({
+            "features": features.__dict__,
+            "recommendation": rec.__dict__,
+            "annotated_image": annotated_b64,
+        })
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 422
+    except Exception as e:
+        return jsonify({"error": f"分析失败：{e}"}), 500
+
+
+# ============================================================
+# 五、前端页面
+# ============================================================
+
+HTML_PAGE = """
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>智能美妆顾问</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;
+background:linear-gradient(135deg,#fdf2f8 0%,#ede9fe 100%);min-height:100vh;color:#333}
+.container{max-width:960px;margin:0 auto;padding:24px 16px}
+header{text-align:center;margin-bottom:28px}
+header h1{font-size:32px;background:linear-gradient(90deg,#ec4899,#8b5cf6);
+-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+header p{color:#888;margin-top:8px;font-size:14px}
+.card{background:#fff;border-radius:16px;box-shadow:0 4px 24px rgba(0,0,0,.06);
+padding:24px;margin-bottom:20px}
+.upload-area{border:2px dashed #f0abfc;border-radius:12px;padding:40px 20px;
+text-align:center;cursor:pointer;transition:.2s}
+.upload-area:hover{background:#fdf4ff;border-color:#d946ef}
+.upload-area input{display:none}
+.upload-area .icon{font-size:44px}
+.upload-area p{margin-top:10px;color:#999;font-size:14px}
+.btn{display:inline-block;margin-top:16px;padding:10px 32px;border:none;border-radius:999px;
+background:linear-gradient(90deg,#ec4899,#8b5cf6);color:#fff;font-size:15px;cursor:pointer}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.preview{max-width:320px;border-radius:12px;margin-top:16px;display:none}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}
+.item{background:#faf5ff;border-radius:10px;padding:14px}
+.item h3{font-size:15px;color:#7c3aed;margin-bottom:6px}
+.item p{font-size:14px;line-height:1.7;color:#555}
+.tag{display:inline-block;background:#fce7f3;color:#db2777;border-radius:6px;
+padding:2px 10px;font-size:13px;margin:3px 4px 3px 0}
+#result{display:none}
+.error{background:#fee2e2;color:#dc2626;padding:12px;border-radius:10px;
+margin-top:12px;display:none;font-size:14px}
+.loading{display:none;text-align:center;color:#a855f7;margin-top:14px;font-size:14px}
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <h1>✨ 智能美妆顾问</h1>
+    <p>上传一张正面素颜照，AI 为你定制专属妆容方案</p>
+  </header>
+
+  <div class="card">
+    <label class="upload-area" for="fileInput">
+      <div class="icon">📷</div>
+      <p>点击选择照片（建议正面、光线充足、无遮挡）</p>
+      <input type="file" id="fileInput" accept="image/*">
+    </label>
+    <img id="preview" class="preview" alt="预览">
+    <div style="text-align:center">
+      <button class="btn" id="analyzeBtn" disabled>开始分析</button>
+    </div>
+    <div class="loading" id="loading">🔍 正在分析面部特征，请稍候…</div>
+    <div class="error" id="error"></div>
+  </div>
+
+  <div id="result">
+    <div class="card">
+      <h2 style="font-size:20px;margin-bottom:14px">🎭 你的面部特征</h2>
+      <div id="tags"></div>
+      <img id="annotated" class="preview" style="display:block;margin:16px auto 0" alt="关键点">
+    </div>
+
+    <div class="card">
+      <h2 style="font-size:20px;margin-bottom:14px">💄 专属妆容推荐</h2>
+      <div class="grid" id="recGrid"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const fileInput=document.getElementById('fileInput');
+const preview=document.getElementById('preview');
+const btn=document.getElementById('analyzeBtn');
+const loading=document.getElementById('loading');
+const errBox=document.getElementById('error');
+let selectedFile=null;
+
+fileInput.addEventListener('change',e=>{
+  const f=e.target.files[0];
+  if(!f)return;
+  selectedFile=f;
+  preview.src=URL.createObjectURL(f);
+  preview.style.display='block';
+  btn.disabled=false;
+  errBox.style.display='none';
+});
+
+btn.addEventListener('click',async()=>{
+  if(!selectedFile)return;
+  btn.disabled=true;
+  loading.style.display='block';
+  errBox.style.display='none';
+  document.getElementById('result').style.display='none';
+
+  const fd=new FormData();
+  fd.append('image',selectedFile);
+
+  try{
+    const res=await fetch('/api/analyze',{method:'POST',body:fd});
+    const data=await res.json();
+    if(!res.ok)throw new Error(data.error||'分析失败');
+    render(data);
+  }catch(e){
+    errBox.textContent='❌ '+e.message;
+    errBox.style.display='block';
+  }finally{
+    btn.disabled=false;
+    loading.style.display='none';
+  }
+});
+
+function render(data){
+  const f=data.features,r=data.recommendation;
+
+  const tags=[
+    ['脸型',f.face_shape],['眼型',f.eye_shape],['唇形',f.lip_shape],
+    ['鼻型',f.nose_shape],['眉形',f.brow_shape],['肤色',f.skin_tone],
+    ['拍摄角度',f.face_angle]
+  ];
+  document.getElementById('tags').innerHTML=
+    tags.map(([k,v])=>`<span class="tag"><b>${k}</b>：${v}</span>`).join('');
+
+  document.getElementById('annotated').src=
+    'data:image/jpeg;base64,'+data.annotated_image;
+
+  const recs=[
+    ['🪞 底妆',r.foundation],
+    ['✏️ 眉毛',r.eyebrow],
+    ['👁️ 眼妆',r.eye_makeup],
+    ['🌸 腮红',r.blush],
+    ['💋 唇妆',r.lipstick],
+    ['🎨 修容',r.contour],
+    ['✨ 高光',r.highlight],
+    ['👑 整体风格',r.overall_style]
+  ];
+  document.getElementById('recGrid').innerHTML=
+    recs.map(([t,c])=>`<div class="item"><h3>${t}</h3><p>${c}</p></div>`).join('');
+
+  document.getElementById('result').style.display='block';
+  document.getElementById('result').scrollIntoView({behavior:'smooth'});
+}
+</script>
+</body>
+</html>
+"""
+
+
+# ============================================================
+# 六、启动入口
+# ============================================================
+
+if __name__ == "__main__":
+    print("=" * 50)
+    print("  智能美妆顾问已启动")
+    print("  请在浏览器访问：http://127.0.0.1:5000")
+    print("=" * 50)
+    app.run(host="127.0.0.1", port=5000, debug=False)
