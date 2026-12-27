@@ -1,0 +1,14 @@
+{
+  "name": "w01-stats",
+  "version": "1.0.0",
+  "private": true,
+  "description": "自包含统计脚本：零外部依赖，可交接运行",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "start": "node stats.js",
+    "test": "node ../verify.js --fixed-only"
+  },
+  "dependencies": {}
+}

@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ScoreEvent",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["userId", "timestamp", "score"],
+  "properties": {
+    "userId": { "type": "integer", "minimum": 1 },
+    "timestamp": { "type": "integer", "minimum": 0 },
+    "score": { "type": "number", "minimum": 0, "maximum": 100 }
+  }
+}

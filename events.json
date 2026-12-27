@@ -1,0 +1,7 @@
+[
+  { "id": 1, "source": "watch", "type": "fall_detected", "level": "critical", "ts": 1700000001000 },
+  { "id": 2, "source": "watch", "type": "heart_rate_high", "level": "warning", "ts": 1700000002000 },
+  { "id": 3, "source": "door",  "type": "open",            "level": "info",     "ts": 1700000003000 },
+  { "id": 4, "source": "watch", "type": "fall_detected", "level": "critical", "ts": 1700000004000 },
+  { "id": 5, "source": "mic",   "type": "sound_peak",      "level": "warning", "ts": 1700000005000 }
+]

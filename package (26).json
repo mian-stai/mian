@@ -1,0 +1,14 @@
+{
+  "name": "w12-blind-test-demo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "跨环境盲测复现示例：自包含、文档完备的迷你开源项目",
+  "license": "MIT",
+  "engines": { "node": ">=18.0.0" },
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js --input \"3,1,2\"",
+    "test": "node src/index.js --input \"3,1,2\""
+  },
+  "dependencies": {}
+}

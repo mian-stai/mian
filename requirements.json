@@ -1,0 +1,6 @@
+[
+  { "id": "R1", "title": "引入 3D 动画图表", "complexity": 9, "coreValue": 1, "status": "deferred" },
+  { "id": "R2", "title": "过早引入云端分布式同步", "complexity": 10, "coreValue": 2, "status": "rejected" },
+  { "id": "R3", "title": "自定义主题皮肤编辑器", "complexity": 7, "coreValue": 1, "status": "deferred" },
+  { "id": "R0", "title": "核心：按日期记录并汇总学习时长", "complexity": 2, "coreValue": 10, "status": "kept" }
+]
