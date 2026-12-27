@@ -507,6 +507,9 @@ html.no-splash .splash { display: none !important; }
   .card { break-inside: avoid; box-shadow: none; margin-bottom: 12px; }
   body { background: #fff; }
 }
+  [hidden] { display: none !important; }
+  /* 单文件版补充：限制试妆对比图宽度，避免竖图占满整屏 */
+  .tryon-card .compare { max-width: 560px; margin: 0 auto; }
 </style>
   <script>
     /* 进入画面：本次会话已看过则直接进主界面，避免首屏闪烁 */
@@ -620,9 +623,7 @@ html.no-splash .splash { display: none !important; }
         </div>
 
         <div class="browser-tip">
-          若「选择照片」点击无反应，请
-          <a href="http://127.0.0.1:5000" target="_blank" rel="noopener">在独立浏览器窗口打开</a>
-          （预览面板可能限制文件选择）。
+          <b>单文件离线版：</b>双击本文件即可使用，分析全部在本机浏览器完成，不上传照片；首次分析需联网加载 478 点人脸模型（约 3MB，之后自动缓存）。没有网络时也可先点「示例体验」查看完整效果。
         </div>
 
         <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="上传照片">
@@ -641,6 +642,7 @@ html.no-splash .splash { display: none !important; }
             <button type="button" class="btn btn-primary" id="btnPick">选择照片</button>
             <button type="button" class="btn btn-outline" id="btnPaste">粘贴图片</button>
             <button type="button" class="btn btn-outline" id="btnCamera">拍照上传</button>
+            <button type="button" class="btn btn-outline" id="btnDemo">示例体验</button>
           </div>
         </div>
         <div id="errorBox" class="error-box" hidden></div>
@@ -775,20 +777,1304 @@ html.no-splash .splash { display: none !important; }
     </section>
   </main>
 
-  <footer class="footer">妆研 Face Studio · 基于 MediaPipe FaceLandmarker 478 点几何分析　·　<a href="#" id="splashReplay">重播进入画面</a></footer>
+  <footer class="footer">妆研 Face Studio · 单文件离线版 · 478 点几何分析全部在本机完成　·　<a href="#" id="splashReplay">重播进入画面</a></footer>
   <script>
+/* ============================================================
+   妆研 Face Studio · 单文件离线引擎
+   478 点人脸关键点分析 / 妆容原型匹配 / 本机试妆渲染
+   全部在浏览器内完成，不需要后端、不上传照片。
+   ============================================================ */
 (function () {
   "use strict";
 
   const $ = (id) => document.getElementById(id);
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const gauss = (x, mu, sig) => Math.exp(-((x - mu) * (x - mu)) / (2 * sig * sig));
+  const fx = (v, n) => Number(v).toFixed(n);
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  /* ---------------- 关键点索引 ---------------- */
+  const OVAL = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109];
+  const L_EYE_TOP = [33, 246, 161, 160, 159, 158, 157, 173, 133];
+  const L_EYE_BOT = [33, 7, 163, 144, 145, 153, 154, 155, 133];
+  const R_EYE_TOP = [263, 466, 388, 387, 386, 385, 384, 398, 362];
+  const R_EYE_BOT = [263, 249, 390, 373, 374, 380, 381, 382, 362];
+  const L_BROW_UP = [70, 63, 105, 66, 107];
+  const L_BROW_LOW = [46, 53, 52, 65, 55];
+  const R_BROW_UP = [300, 293, 334, 296, 336];
+  const R_BROW_LOW = [276, 283, 282, 295, 285];
+  const LIPS_OUTER = [61, 185, 40, 39, 37, 0, 267, 269, 270, 409, 291, 375, 321, 405, 314, 17, 84, 181, 91, 146];
+  const LIPS_INNER = [78, 191, 80, 81, 82, 13, 312, 311, 310, 415, 308, 324, 318, 402, 317, 14, 87, 178, 88, 95];
+  const NOSE_BRIDGE = [168, 6, 197, 195, 5, 4, 1];
+  const NOSE_DOTS = [168, 197, 195, 5, 4, 1, 2, 98, 327, 129, 358, 94, 97, 326];
+
+  /* ---------------- 12 套妆容原型 ---------------- */
+  const STYLES = [
+    {
+      key: "cream", name: "韩系奶油甜颜妆", swatch: "#F3AFA9", tagline: "奶油肌 × 蜜桃水光，甜而不腻的初恋感",
+      occasion: "日常通勤、约会、校园", difficulty: "新手友好",
+      keywords: ["奶油肌底", "蜜桃腮红", "柔雾豆沙唇"], palette_name: "蜜桃奶油色板",
+      palette: [
+        { hex: "#FCF2EC", name: "奶油肌底", use: "底妆提亮" },
+        { hex: "#F6D9CB", name: "杏仁浅棕", use: "鼻影 / 眼窝" },
+        { hex: "#F3AFA9", name: "蜜桃奶油", use: "腮红 / 眼影" },
+        { hex: "#D88483", name: "柔雾豆沙", use: "唇妆" },
+        { hex: "#A6545A", name: "红棕眼线", use: "眼线 / 睫毛根部" }
+      ],
+      paint: { base: "#FBEAE1", blush: "#F29E96", eye: "#E2A083", liner: "#4A302B", lip: "#D4807F", brow: "#6A4A3E", highlight: "#FFF3E8", blushAmt: 0.34, eyeAmt: 0.30, lipGloss: 0.45, wing: 0.15, lash: 0.5 },
+      target: [0.72, 0.22, 0.66, 0.56, 0.42, 0.76],
+      focus: ["底妆奶油光泽", "面中膨胀腮红", "卧蚕放大"],
+      how: {
+        base: "薄涂半哑光奶油粉底，面中三角区提亮，腮红用膨胀色扫在苹果肌最高点并轻带鼻尖。",
+        brow: "染眉膏把眉色降一度，画自然平缓的柔雾眉，眉尾略收。",
+        eye: "杏色眼影铺满眼窝，眼中叠细闪，下眼睑画一条卧蚕阴影。",
+        liner: "棕色眼线贴睫毛根部画内眼线，眼尾顺势平拉 2–3mm。",
+        blush: "蜜桃奶油色腮红横向扫在苹果肌，带过鼻尖与下巴尖。",
+        lip: "豆沙粉唇釉薄涂，唇中叠一点透明唇蜜做水光。"
+      },
+      avoid: ["全脸厚粉雾面会压掉奶油感", "深紫色眼影与棕色系腮红混用显脏", "挑眉过强会破坏甜感", "唇线描得过硬显老"],
+      eyeBrow: [
+        { part: "眼妆", need: "圆润卧蚕 + 低饱和杏色", reason: "眼型偏圆润，放大纵向无辜感", how: "眼影不超过双眼皮褶皱，重点提亮卧蚕中段" },
+        { part: "眉形", need: "柔雾平缓眉", reason: "眉眼间距适中，平缓眉更显柔和", how: "眉峰后移到黑眼球外侧，眉尾不低于眉头" }
+      ]
+    },
+    {
+      key: "oxygen", name: "日系氧气透明妆", swatch: "#F0A79A", tagline: "薄透底色 × 橘粉血色，像刚跑完步的好气色",
+      occasion: "上学、通勤、见家长", difficulty: "新手友好",
+      keywords: ["透明底妆", "血色感腮红", "水光珊瑚唇"], palette_name: "氧气珊瑚色板",
+      palette: [
+        { hex: "#FDF6F0", name: "透明肌底", use: "薄底提亮" },
+        { hex: "#F7D7C4", name: "暖杏修容", use: "发际线 / 鼻侧" },
+        { hex: "#F0A79A", name: "珊瑚腮红", use: "眼下 / 鼻尖" },
+        { hex: "#E08A7E", name: "水光珊瑚", use: "唇妆" },
+        { hex: "#8C6A52", name: "浅棕眼线", use: "睫毛根部" }
+      ],
+      paint: { base: "#FCEFE6", blush: "#F19E92", eye: "#F0B59B", liner: "#6B4B3C", lip: "#D97F72", brow: "#8A6A55", highlight: "#FFF6EC", blushAmt: 0.26, eyeAmt: 0.22, lipGloss: 0.55, wing: 0.05, lash: 0.35 },
+      target: [0.55, 0.30, 0.60, 0.50, 0.30, 0.62],
+      focus: ["薄底透出皮肤质感", "眼下与鼻尖血色", "根根分明睫毛"],
+      how: {
+        base: "用润色隔离或素颜霜薄涂，瑕疵局部遮瑕，保留皮肤质感。",
+        brow: "梳顺原生眉，用浅棕眉粉轻扫空隙，保持毛流感。",
+        eye: "指腹蘸橘粉眼影点涂上眼皮，睫毛夹翘后刷纤长型睫毛膏。",
+        liner: "只用深棕眼线胶笔填睫毛根部，眼尾不拉长。",
+        blush: "珊瑚色腮红扫在眼下三角与鼻尖，制造自然血色。",
+        lip: "水光珊瑚唇釉薄涂，再用指腹拍开边缘。"
+      },
+      avoid: ["厚重假面底妆", "全包眼线", "灰调修容过重", "唇色过深吃妆"],
+      eyeBrow: [
+        { part: "眼妆", need: "轻透橘粉 + 纤长睫毛", reason: "眼型偏杏，清淡眼妆更提神", how: "睫毛膏只刷中段到眼尾，避免结块" },
+        { part: "眉形", need: "原生毛流眉", reason: "眉眼间距适中，弱化眉形更自然", how: "眉刷梳理后以眉粉补空隙，不上眉框" }
+      ]
+    },
+    {
+      key: "cool", name: "清冷白开水妆", swatch: "#D7A3A8", tagline: "低饱和灰粉 × 干净骨相，清冷又高级的距离感",
+      occasion: "通勤、拍照、面试", difficulty: "进阶",
+      keywords: ["低饱和灰粉", "干净底妆", "清冷眼神"], palette_name: "灰粉白开色板",
+      palette: [
+        { hex: "#F7F1EE", name: "冷白肌底", use: "薄涂哑光" },
+        { hex: "#D9C6C1", name: "灰棕修容", use: "颧骨 / 鼻影" },
+        { hex: "#D7A3A8", name: "冷灰玫瑰", use: "眼影 / 腮红" },
+        { hex: "#B76E79", name: "冰透豆沙", use: "唇妆" },
+        { hex: "#4C3C42", name: "深棕眼线", use: "眼尾平拉" }
+      ],
+      paint: { base: "#F4ECEA", blush: "#D9A2AA", eye: "#C9A5A0", liner: "#49383E", lip: "#B76E79", brow: "#5B4742", highlight: "#FFF2F0", blushAmt: 0.18, eyeAmt: 0.22, lipGloss: 0.25, wing: 0.08, lash: 0.45 },
+      target: [0.35, 0.62, 0.52, 0.42, 0.35, 0.38],
+      focus: ["均匀哑光底妆", "收紧中庭的灰棕修容", "冷淡豆沙唇"],
+      how: {
+        base: "冷调粉底薄涂，T 区与鼻翼定妆，保持干净哑光。",
+        brow: "灰棕眉粉画出细长平眉，眉尾微微拉长。",
+        eye: "灰粉眼影轻扫眼窝与下眼尾，强调眼尾三角区。",
+        liner: "深棕眼线从眼尾向后平拉 3mm，线条要细。",
+        blush: "灰玫瑰腮红少量扫在颧骨外侧，斜向上收。",
+        lip: "冰透豆沙唇泥薄涂，唇峰用遮瑕收干净。"
+      },
+      avoid: ["大面积暖橘色", "厚涂水光唇", "圆钝眼线", "腮红打太高"],
+      eyeBrow: [
+        { part: "眼妆", need: "灰粉小烟熏 + 细眼线", reason: "眼型偏长，细线条更显清冷", how: "眼尾三角区加深，下眼睑只晕染后 1/3" },
+        { part: "眉形", need: "细长平眉", reason: "眉形收窄可降低面部留白", how: "眉尾与眼尾平行，长度略超过眼尾" }
+      ]
+    },
+    {
+      key: "pure", name: "纯欲氛围妆", swatch: "#E8A0A5", tagline: "微醺腮红 × 冰糖唇，无辜眼神里带一点勾人",
+      occasion: "约会、晚宴、拍照", difficulty: "进阶",
+      keywords: ["微醺腮红", "水光棕眼", "冰糖唇釉"], palette_name: "微醺玫瑰色板",
+      palette: [
+        { hex: "#FBF0ED", name: "水光肌底", use: "保留光泽" },
+        { hex: "#EBC7BE", name: "杏棕修容", use: "眼窝 / 鼻影" },
+        { hex: "#E8A0A5", name: "微醺腮红", use: "眼下 / 鼻梁" },
+        { hex: "#C96B78", name: "冰糖玫瑰", use: "唇釉" },
+        { hex: "#5C3A3F", name: "深棕眼线", use: "内眼线" }
+      ],
+      paint: { base: "#FAEDE8", blush: "#E48F98", eye: "#DDA39E", liner: "#53373C", lip: "#C46876", brow: "#6B4B44", highlight: "#FFF4F0", blushAmt: 0.30, eyeAmt: 0.22, lipGloss: 0.6, wing: 0.1, lash: 0.5 },
+      target: [0.52, 0.35, 0.74, 0.62, 0.38, 0.70],
+      focus: ["眼下腮红", "水光玻璃唇", "拉长眼头"],
+      how: {
+        base: "水光气垫薄拍，颧骨与鼻梁保留光泽。",
+        brow: "野生眉梳出毛流，眉尾自然下弯。",
+        eye: "杏棕眼影打底，眼头用香槟色提亮，下眼睑晕染浅棕。",
+        liner: "棕色眼线画内眼线，眼尾画小三角并向下晕开。",
+        blush: "腮红打在眼下与鼻梁中段，连成微醺带。",
+        lip: "冰糖玫瑰唇釉厚涂唇中，边缘用手指晕开。"
+      },
+      avoid: ["眼线过粗压眼神", "深色唇泥", "全脸哑光", "腮红位置过低"],
+      eyeBrow: [
+        { part: "眼妆", need: "下至眼影 + 内眼线", reason: "眼睛纵向条件好，往下放大更无辜", how: "下眼睑后 1/2 扫浅棕，眼头用提亮色拉近眼距" },
+        { part: "眉形", need: "自然毛流弯眉", reason: "眉尾下弯与眼型呼应，减少攻击性", how: "眉头向上梳，眉尾顺着原生走向收尖" }
+      ]
+    },
+    {
+      key: "retro", name: "港风复古美人妆", swatch: "#B23A3A", tagline: "乌发雪肤 × 浓眉红唇，明艳大气的旧时光滤镜",
+      occasion: "年会、拍摄、复古主题", difficulty: "进阶",
+      keywords: ["浓眉红唇", "哑光瓷肌", "复古大波浪"], palette_name: "港风正红色板",
+      palette: [
+        { hex: "#F5E6D8", name: "象牙底妆", use: "哑光匀净" },
+        { hex: "#C99A7A", name: "暖棕修容", use: "颧骨 / 下颌" },
+        { hex: "#C8624F", name: "砖橘腮红", use: "颧骨下方" },
+        { hex: "#A83232", name: "正红唇", use: "饱满唇形" },
+        { hex: "#2E2320", name: "浓黑眼线", use: "上挑眼尾" }
+      ],
+      paint: { base: "#F6E7D9", blush: "#C4695B", eye: "#B77A5C", liner: "#231A18", lip: "#A62E30", brow: "#3A2A24", highlight: "#FCEBD8", blushAmt: 0.34, eyeAmt: 0.34, lipGloss: 0.15, wing: 0.3, lash: 0.7 },
+      target: [0.42, 0.58, 0.58, 0.78, 0.82, 0.32],
+      focus: ["哑光底妆", "浓密野生眉", "正红唇线"],
+      how: {
+        base: "哑光粉底打造匀净瓷肌，T 区定妆，不要水光。",
+        brow: "灰黑色眉粉画出浓密微挑眉，眉峰明确。",
+        eye: "大地棕眼影加深眼窝，眼尾外扩晕染。",
+        liner: "黑色眼线沿睫毛根部加粗，眼尾上挑 3mm。",
+        blush: "砖橘腮红斜扫在颧骨下方，连接修容。",
+        lip: "正红口红先用唇线笔描出饱满唇形，再填满。"
+      },
+      avoid: ["裸色唇", "浅淡眉毛", "水光肌", "下眼睑浓妆"],
+      eyeBrow: [
+        { part: "眼妆", need: "大地烟熏 + 上挑眼线", reason: "眼型条件好，浓眼妆撑得起明艳感", how: "眼尾用深棕加深并向上晕染，睫毛贴自然款" },
+        { part: "眉形", need: "浓密微挑眉", reason: "浓眉与红唇互为呼应", how: "眉峰放在后 1/3，眉尾利落收细" }
+      ]
+    },
+    {
+      key: "oriental", name: "新中式淡颜妆", swatch: "#D9A79B", tagline: "留白感底妆 × 上挑细眼线，东方骨相的温柔留白",
+      occasion: "日常、茶会、国风拍摄", difficulty: "进阶",
+      keywords: ["玉瓷肌", "细长眼线", "朱砂点唇"], palette_name: "玉瓷朱砂色板",
+      palette: [
+        { hex: "#FBF2EA", name: "玉瓷肌底", use: "薄涂两遍" },
+        { hex: "#D8B49A", name: "茶棕修容", use: "眼窝 / 鼻影" },
+        { hex: "#E3A79B", name: "杏粉腮红", use: "面中轻扫" },
+        { hex: "#B85C5C", name: "朱砂豆沙", use: "点涂唇中" },
+        { hex: "#4A342C", name: "墨棕眼线", use: "眼尾延长" }
+      ],
+      paint: { base: "#FBF0E7", blush: "#E0A095", eye: "#D9A58F", liner: "#4A352D", lip: "#B85C5C", brow: "#4E3A31", highlight: "#FFF5E9", blushAmt: 0.22, eyeAmt: 0.24, lipGloss: 0.3, wing: 0.22, lash: 0.45 },
+      target: [0.48, 0.42, 0.55, 0.55, 0.45, 0.48],
+      focus: ["均匀肤色", "拉长眼尾", "唇峰清晰"],
+      how: {
+        base: "粉底薄涂两遍，重点遮瑕泪沟与嘴角，保持玉瓷感。",
+        brow: "灰棕眉笔画细长柳叶眉，眉头淡、眉尾收。",
+        eye: "奶茶色眼影打底，眼尾用斜角刷拉出上扬阴影。",
+        liner: "墨棕眼线沿上眼皮画细线，眼尾上挑并延长 3mm。",
+        blush: "杏粉腮红轻扫面中，面积小、边缘干净。",
+        lip: "朱砂豆沙点涂唇中，再用唇刷晕出清晰唇峰。"
+      },
+      avoid: ["粗平眉", "大面积亮片", "欧美厚唇", "深色修容"],
+      eyeBrow: [
+        { part: "眼妆", need: "细长上挑眼线", reason: "东方眼型适合用线条拉长", how: "眼线贴根部起笔，眼尾绷紧皮肤一次拉出" },
+        { part: "眉形", need: "柳叶细眉", reason: "细眉与淡颜留白更协调", how: "眉尾略高于眉头，线条要细而不断" }
+      ]
+    },
+    {
+      key: "y2k", name: "甜酷 Y2K 千禧妆", swatch: "#D96AA3", tagline: "粉紫糖果色 × 上扬猫眼，甜里带拽的千禧感",
+      occasion: "派对、音乐节、街拍", difficulty: "进阶",
+      keywords: ["粉紫眼妆", "上扬猫眼", "水光莓唇"], palette_name: "千禧粉紫色板",
+      palette: [
+        { hex: "#F8EDF3", name: "冷粉底妆", use: "拍开留光" },
+        { hex: "#CDA9C4", name: "粉紫修容", use: "眼窝 / 颧骨" },
+        { hex: "#E88BB5", name: "芭比粉", use: "眼影 / 腮红" },
+        { hex: "#C94F86", name: "莓果唇", use: "水光满涂" },
+        { hex: "#2B2330", name: "黑紫眼线", use: "上扬猫眼" }
+      ],
+      paint: { base: "#F6EAF2", blush: "#E285B0", eye: "#C48FC0", liner: "#241C2C", lip: "#C24E85", brow: "#4B3644", highlight: "#FFF0FA", blushAmt: 0.32, eyeAmt: 0.4, lipGloss: 0.6, wing: 0.35, lash: 0.7 },
+      target: [0.55, 0.40, 0.80, 0.60, 0.55, 0.68],
+      focus: ["眼头高光", "上扬眼线", "腮红扫颧骨"],
+      how: {
+        base: "冷调粉底拍开，T 区轻定妆保留光泽。",
+        brow: "细挑眉，用灰紫色眉粉降低暖感。",
+        eye: "粉紫眼影从眼头到眼尾渐层，眼头叠银白亮片。",
+        liner: "黑色眼线画出明显上扬猫眼，眼尾锐利。",
+        blush: "芭比粉腮红横扫颧骨，带一点到太阳穴。",
+        lip: "莓果唇釉水光满涂，唇中叠加透明唇蜜。"
+      },
+      avoid: ["大地色土气眼影", "下垂眼线", "深棕口红", "腮红位置太低"],
+      eyeBrow: [
+        { part: "眼妆", need: "渐层粉紫 + 银色亮片", reason: "眼睛条件好，色彩可以更大胆", how: "眼头亮片只点在泪阜旁 5mm，避免显肿" },
+        { part: "眉形", need: "细挑眉", reason: "细挑眉与猫眼线同向提拉", how: "眉峰抬高，眉尾收细并指向太阳穴" }
+      ]
+    },
+    {
+      key: "commute", name: "智感通勤大地妆", swatch: "#B98A6E", tagline: "干净利落的大地色，通勤场合的安全高级感",
+      occasion: "通勤、会议、面试", difficulty: "新手友好",
+      keywords: ["大地色", "利落眉形", "赤茶豆沙"], palette_name: "通勤大地色板",
+      palette: [
+        { hex: "#F4E7DA", name: "自然底色", use: "薄涂雾面" },
+        { hex: "#C49B7C", name: "暖调修容", use: "眼窝 / 鼻侧" },
+        { hex: "#C98F79", name: "奶茶腮红", use: "颧骨斜扫" },
+        { hex: "#A45B4E", name: "赤茶豆沙", use: "薄涂唇膏" },
+        { hex: "#3D2E27", name: "深棕眼线", use: "平拉眼尾" }
+      ],
+      paint: { base: "#F5E7DA", blush: "#C88C77", eye: "#B98466", liner: "#3A2C25", lip: "#A45B4E", brow: "#4A3529", highlight: "#FBEEDD", blushAmt: 0.24, eyeAmt: 0.26, lipGloss: 0.2, wing: 0.12, lash: 0.4 },
+      target: [0.42, 0.50, 0.48, 0.48, 0.50, 0.35],
+      focus: ["干净底妆", "消肿眼影", "精致眉形"],
+      how: {
+        base: "与肤色贴近的粉底薄涂，遮瑕黑眼圈，定妆雾面。",
+        brow: "灰棕眉粉画自然平眉，眉尾利落。",
+        eye: "哑光大地色铺满眼窝，眼尾加深拉长。",
+        liner: "深棕眼线画内眼线，眼尾平拉 2mm。",
+        blush: "奶茶色腮红斜扫颧骨，带一点修容感。",
+        lip: "赤茶豆沙唇膏薄涂，边缘整齐。"
+      },
+      avoid: ["大面积闪片", "粉色系腮红", "过长眼线", "水光唇"],
+      eyeBrow: [
+        { part: "眼妆", need: "哑光大地色消肿", reason: "眼窝轮廓清晰，哑光更显利落", how: "眼影不超眼窝凹陷，眼尾三角区加深" },
+        { part: "眉形", need: "自然平眉", reason: "平眉在职场更显沉稳", how: "眉头略低于眉峰，眉尾不垂" }
+      ]
+    },
+    {
+      key: "date", name: "约会玫瑰落日妆", swatch: "#E99A8C", tagline: "落日橘粉 × 玫瑰红唇，温柔又让人记住的约会脸",
+      occasion: "约会、纪念日、晚宴", difficulty: "新手友好",
+      keywords: ["落日眼影", "玫瑰红唇", "暖调腮红"], palette_name: "落日玫瑰色板",
+      palette: [
+        { hex: "#FBEFE9", name: "柔光肌底", use: "微光泽" },
+        { hex: "#E2B8A6", name: "暖杏修容", use: "发际线 / 鼻影" },
+        { hex: "#E99A8C", name: "落日橘粉", use: "眼影 / 腮红" },
+        { hex: "#C25B66", name: "玫瑰红唇", use: "满涂留光" },
+        { hex: "#5A3338", name: "酒棕眼线", use: "眼尾延长" }
+      ],
+      paint: { base: "#FAEDE6", blush: "#E89185", eye: "#DB9A82", liner: "#4F2E33", lip: "#C15864", brow: "#674540", highlight: "#FFF2E6", blushAmt: 0.34, eyeAmt: 0.32, lipGloss: 0.4, wing: 0.18, lash: 0.55 },
+      target: [0.58, 0.30, 0.68, 0.64, 0.40, 0.62],
+      focus: ["暖调眼影", "饱满唇形", "暖光腮红"],
+      how: {
+        base: "微光泽粉底薄涂，面中提亮。",
+        brow: "柔雾弯眉，棕色调与发色一致。",
+        eye: "落日橘粉铺眼窝，眼中叠金闪，下眼睑扫浅橘。",
+        liner: "棕色眼线画内眼线，眼尾自然延长。",
+        blush: "暖杏腮红打在苹果肌并带过鼻梁。",
+        lip: "玫瑰红唇膏涂满，唇中叠一点水光。"
+      },
+      avoid: ["冷灰调眼影", "裸色唇", "过重鼻影", "夜场浓妆"],
+      eyeBrow: [
+        { part: "眼妆", need: "暖橘金闪 + 下眼影", reason: "暖色可提亮气色", how: "金闪只点眼中，下眼睑用余粉轻扫" },
+        { part: "眉形", need: "柔雾弯眉", reason: "弯眉能柔化骨相", how: "眉峰圆缓，眉尾自然下落" }
+      ]
+    },
+    {
+      key: "thai", name: "泰式混血感妆", swatch: "#C08A5A", tagline: "古铜修容 × 浓眉砖唇，立体深邃的混血浓度",
+      occasion: "度假、街拍、舞台", difficulty: "高手向",
+      keywords: ["古铜底妆", "立体修容", "砖红唇"], palette_name: "泰式蜜色色板",
+      palette: [
+        { hex: "#EED8BC", name: "蜜色底妆", use: "深半号打底" },
+        { hex: "#A8754E", name: "古铜修容", use: "外轮廓 / 眼窝" },
+        { hex: "#D48C5F", name: "暖橘腮红", use: "颧骨下方" },
+        { hex: "#9E3E35", name: "砖红唇", use: "厚涂扩唇" },
+        { hex: "#2A1F19", name: "浓黑眼线", use: "上扬加粗" }
+      ],
+      paint: { base: "#EFD8BD", blush: "#CE8558", eye: "#B87E52", liner: "#241A14", lip: "#9C3A32", brow: "#33251C", highlight: "#F7E6C8", blushAmt: 0.3, eyeAmt: 0.34, lipGloss: 0.3, wing: 0.3, lash: 0.8 },
+      target: [0.45, 0.72, 0.68, 0.82, 0.85, 0.30],
+      focus: ["立体修容", "深邃眼窝", "浓密眉形"],
+      how: {
+        base: "比肤色深半号粉底，外轮廓用修容粉加深。",
+        brow: "浓密野生眉，眉头向上梳，眉峰明显。",
+        eye: "深棕眼影塑造眼窝凹陷，眼尾加重。",
+        liner: "黑色眼线粗画，眼尾上扬；睫毛贴浓密款。",
+        blush: "暖橘腮红扫在颧骨下方，与修容融合。",
+        lip: "砖红唇膏厚涂，唇形扩饱满。"
+      },
+      avoid: ["冷白底妆", "浅粉腮红", "细淡眉毛", "水光玻璃唇"],
+      eyeBrow: [
+        { part: "眼妆", need: "深眼窝 + 浓密睫毛", reason: "浓眉深眼是混血感关键", how: "眼头到眼尾加深眼窝线，下眼睑晕染深棕" },
+        { part: "眉形", need: "浓密野生眉", reason: "毛流感撑起立体度", how: "眉头用眉刷向上梳，眉尾加深" }
+      ]
+    },
+    {
+      key: "western", name: "轻欧美立体骨相妆", swatch: "#B57B6B", tagline: "灰棕修容 × 裸杏唇，骨相分明的高级欧美感",
+      occasion: "拍摄、年会、时尚场合", difficulty: "高手向",
+      keywords: ["灰棕修容", "深邃眼窝", "裸杏玫瑰唇"], palette_name: "骨相灰棕色板",
+      palette: [
+        { hex: "#F0DCCB", name: "象牙底妆", use: "哑光打底" },
+        { hex: "#B0846A", name: "灰棕修容", use: "颧骨 / 鼻梁" },
+        { hex: "#C98874", name: "裸杏腮红", use: "颧骨下斜扫" },
+        { hex: "#A8554F", name: "干枯玫瑰", use: "描形后填色" },
+        { hex: "#2F2320", name: "深咖眼线", use: "加粗上扬" }
+      ],
+      paint: { base: "#F2DECE", blush: "#C48674", eye: "#A8765C", liner: "#2B201C", lip: "#A8554F", brow: "#3F2E25", highlight: "#FBEBD5", blushAmt: 0.26, eyeAmt: 0.34, lipGloss: 0.2, wing: 0.28, lash: 0.65 },
+      target: [0.30, 0.78, 0.60, 0.70, 0.72, 0.22],
+      focus: ["鼻梁立体", "颧骨修容", "眉骨提亮"],
+      how: {
+        base: "哑光粉底打底，面部外轮廓加深，中央留亮。",
+        brow: "灰棕眉粉画微挑眉，眉峰高、眉尾利。",
+        eye: "灰棕眼影大面积晕染眼窝，眉骨下方加深。",
+        liner: "深咖眼线贴根部加粗，眼尾微微上扬。",
+        blush: "裸杏腮红斜扫颧骨下，与修容衔接。",
+        lip: "干枯玫瑰唇笔描形，再涂裸杏唇膏。"
+      },
+      avoid: ["粉色系甜妆", "圆钝眉形", "过亮水光肌", "厚重齐刘海"],
+      eyeBrow: [
+        { part: "眼妆", need: "灰棕眼窝 + 眉骨提亮", reason: "深眼窝是欧美骨相的核心", how: "眼窝做 C 形晕染，眉骨用哑光高光提亮" },
+        { part: "眉形", need: "微挑眉", reason: "挑眉能拉开眉眼距离、增加气场", how: "眉峰明确，眉尾利落收尖" }
+      ]
+    },
+    {
+      key: "soda", name: "元气橘子汽水妆", swatch: "#F2A15C", tagline: "汽水橘 × 果汁唇，夏天扑面而来的元气感",
+      occasion: "出游、运动、校园", difficulty: "新手友好",
+      keywords: ["橘子汽水色", "果汁唇", "元气腮红"], palette_name: "汽水橘色板",
+      palette: [
+        { hex: "#FCEEDD", name: "暖调底妆", use: "轻薄气垫" },
+        { hex: "#E6B792", name: "暖杏修容", use: "鼻侧 / 眼窝" },
+        { hex: "#F29B62", name: "汽水橘", use: "腮红 / 眼中" },
+        { hex: "#D9624C", name: "蜜橘红唇", use: "水光满涂" },
+        { hex: "#4A2E22", name: "棕黑眼线", use: "内眼线" }
+      ],
+      paint: { base: "#FCEBD8", blush: "#F19A62", eye: "#EEA763", liner: "#3F2A20", lip: "#D45F4B", brow: "#5A3D2D", highlight: "#FFF3DD", blushAmt: 0.36, eyeAmt: 0.3, lipGloss: 0.55, wing: 0.14, lash: 0.5 },
+      target: [0.78, 0.20, 0.76, 0.60, 0.48, 0.86],
+      focus: ["橘调腮红", "太阳花睫毛", "果汁感唇"],
+      how: {
+        base: "轻薄气垫打底，局部遮瑕即可。",
+        brow: "浅棕眉粉画自然粗平眉，减龄。",
+        eye: "橘色眼影点涂眼中，睫毛夹翘刷成太阳花。",
+        liner: "棕色眼线只画内眼线，眼尾平拉。",
+        blush: "汽水橘腮红扫满苹果肌，并带过鼻尖。",
+        lip: "蜜橘红唇釉水光涂满，唇中多叠一层。"
+      },
+      avoid: ["冷调玫红", "厚重修容", "烟熏眼妆", "暗沉豆沙唇"],
+      eyeBrow: [
+        { part: "眼妆", need: "橘色点缀 + 太阳花睫毛", reason: "圆润眼型靠睫毛放大", how: "睫毛分三段夹翘，刷根根分明款" },
+        { part: "眉形", need: "自然粗平眉", reason: "粗平眉更显幼态元气", how: "眉笔下缘平直，眉尾自然变淡" }
+      ]
+    }
+  ];
+
+  /* ---------------- 示例脸（内置，离线可用） ---------------- */
+  function demoPortrait() {
+    const W = 720, H = 900;
+    const c = document.createElement("canvas");
+    c.width = W; c.height = H;
+    const g = c.getContext("2d");
+    const cx = 360;
+
+    /* 背景 */
+    const bg = g.createLinearGradient(0, 0, 0, H);
+    bg.addColorStop(0, "#f4ede6"); bg.addColorStop(1, "#e3d6cc");
+    g.fillStyle = bg; g.fillRect(0, 0, W, H);
+    const halo = g.createRadialGradient(360, 420, 60, 360, 420, 420);
+    halo.addColorStop(0, "rgba(255,255,255,.72)"); halo.addColorStop(1, "rgba(255,255,255,0)");
+    g.fillStyle = halo; g.beginPath(); g.arc(360, 420, 420, 0, 7); g.fill();
+
+    /* 后发 */
+    g.fillStyle = "#3a2a25";
+    g.beginPath();
+    g.moveTo(360, 104);
+    g.bezierCurveTo(540, 104, 618, 250, 604, 470);
+    g.bezierCurveTo(596, 610, 556, 700, 500, 760);
+    g.lineTo(490, 640);
+    g.bezierCurveTo(560, 500, 540, 250, 360, 200);
+    g.bezierCurveTo(180, 250, 160, 500, 230, 640);
+    g.lineTo(220, 760);
+    g.bezierCurveTo(164, 700, 124, 610, 116, 470);
+    g.bezierCurveTo(102, 250, 180, 104, 360, 104);
+    g.closePath(); g.fill();
+
+    /* 脖子与肩 */
+    const skin = g.createLinearGradient(0, 250, 0, 800);
+    skin.addColorStop(0, "#f8e2d6"); skin.addColorStop(1, "#eec8b7");
+    g.fillStyle = "#edc6b5";
+    g.beginPath(); g.moveTo(312, 690); g.lineTo(408, 690); g.lineTo(420, 800); g.lineTo(300, 800); g.closePath(); g.fill();
+    g.fillStyle = "#e9dcd2";
+    g.beginPath();
+    g.moveTo(50, 900); g.bezierCurveTo(90, 800, 230, 786, 310, 800);
+    g.bezierCurveTo(340, 830, 380, 830, 410, 800);
+    g.bezierCurveTo(490, 786, 630, 800, 670, 900);
+    g.closePath(); g.fill();
+
+    /* 脸 */
+    const faceGrad = g.createRadialGradient(330, 430, 80, 360, 470, 330);
+    faceGrad.addColorStop(0, "#fbe5d8"); faceGrad.addColorStop(0.75, "#f4d4c2"); faceGrad.addColorStop(1, "#e8c0ac");
+    g.fillStyle = faceGrad;
+    g.beginPath(); g.ellipse(cx, 470, 212, 300, 0, 0, Math.PI * 2); g.fill();
+
+    /* 耳朵 */
+    g.fillStyle = "#eec5b2";
+    g.beginPath(); g.ellipse(152, 440, 20, 44, 0, 0, Math.PI * 2); g.fill();
+    g.beginPath(); g.ellipse(568, 440, 20, 44, 0, 0, Math.PI * 2); g.fill();
+
+    /* 前发（刘海/发际线） */
+    g.fillStyle = "#3a2a25";
+    g.beginPath();
+    g.moveTo(146, 500);
+    g.bezierCurveTo(122, 300, 200, 130, 360, 128);
+    g.bezierCurveTo(520, 130, 598, 300, 574, 500);
+    g.bezierCurveTo(556, 400, 540, 320, 500, 276);
+    g.bezierCurveTo(460, 240, 420, 232, 360, 232);
+    g.bezierCurveTo(300, 232, 260, 240, 220, 276);
+    g.bezierCurveTo(180, 320, 164, 400, 146, 500);
+    g.closePath(); g.fill();
+
+    /* 脸颊红晕 */
+    [[262, 520], [458, 520]].forEach(([x, y]) => {
+      const rg = g.createRadialGradient(x, y, 2, x, y, 62);
+      rg.addColorStop(0, "rgba(240,158,148,.30)"); rg.addColorStop(1, "rgba(240,158,148,0)");
+      g.fillStyle = rg; g.beginPath(); g.arc(x, y, 62, 0, 7); g.fill();
+    });
+
+    /* 眉毛 */
+    const browColor = "#4a3128";
+    function stroke(pts, color, w, alpha) {
+      g.save(); g.globalAlpha = alpha == null ? 1 : alpha;
+      g.strokeStyle = color; g.lineWidth = w; g.lineCap = "round"; g.lineJoin = "round";
+      g.beginPath(); g.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length - 1; i++) {
+        const mx = (pts[i][0] + pts[i + 1][0]) / 2, my = (pts[i][1] + pts[i + 1][1]) / 2;
+        g.quadraticCurveTo(pts[i][0], pts[i][1], mx, my);
+      }
+      g.lineTo(pts[pts.length - 1][0], pts[pts.length - 1][1]); g.stroke(); g.restore();
+    }
+    stroke([[70, 378], [63, 370], [105, 368], [66, 373], [107, 381]].map(([i, y]) => [browX(i, 0), y]), browColor, 10, 0.92);
+    stroke([[300, 372], [293, 366], [334, 366], [296, 372], [336, 380]].map(([i, y]) => [browX(i, 1), y]), browColor, 10, 0.92);
+
+    /* 眼睛 */
+    function drawEye(mirror) {
+      const sx = mirror ? -1 : 1;
+      const ox = mirror ? 488 : 232, ix = mirror ? 406 : 314, ex = mirror ? 447 : 273;
+      const topY = 415, botY = 447, oy = 430, iy = 434;
+      // 眼白
+      g.save();
+      g.beginPath();
+      g.moveTo(ox, oy);
+      g.quadraticCurveTo(ex, topY - 10, ix, iy);
+      g.quadraticCurveTo(ex, botY + 10, ox, oy);
+      g.closePath();
+      g.fillStyle = "#fbf7f4"; g.fill();
+      g.clip();
+      // 虹膜
+      const ig = g.createRadialGradient(ex - 4 * sx, 430, 2, ex, 431, 17);
+      ig.addColorStop(0, "#8a5b3a"); ig.addColorStop(0.7, "#5a3823"); ig.addColorStop(1, "#2e1c12");
+      g.fillStyle = ig; g.beginPath(); g.arc(ex, 431, 16, 0, 7); g.fill();
+      g.fillStyle = "#1a100c"; g.beginPath(); g.arc(ex, 431, 7.5, 0, 7); g.fill();
+      g.fillStyle = "rgba(255,255,255,.92)"; g.beginPath(); g.arc(ex - 5 * sx, 425, 4.2, 0, 7); g.fill();
+      g.fillStyle = "rgba(255,255,255,.55)"; g.beginPath(); g.arc(ex + 5 * sx, 437, 2.2, 0, 7); g.fill();
+      // 上眼睑阴影
+      const sg = g.createLinearGradient(0, topY - 8, 0, topY + 14);
+      sg.addColorStop(0, "rgba(70,40,30,.35)"); sg.addColorStop(1, "rgba(70,40,30,0)");
+      g.fillStyle = sg; g.fillRect(ox - 20, topY - 12, ix - ox + 40, 30);
+      g.restore();
+
+      // 上眼线
+      g.save(); g.strokeStyle = "#2b1a15"; g.lineWidth = 4.2; g.lineCap = "round";
+      g.beginPath(); g.moveTo(ox, oy);
+      g.quadraticCurveTo(ex + (mirror ? -4 : 4), topY - 12, ix, iy);
+      g.stroke(); g.restore();
+      // 下眼睑细线
+      g.save(); g.strokeStyle = "rgba(120,80,66,.55)"; g.lineWidth = 1.6; g.lineCap = "round";
+      g.beginPath(); g.moveTo(ox + 6 * sx, oy + 2);
+      g.quadraticCurveTo(ex, botY + 10, ix, iy + 1);
+      g.stroke(); g.restore();
+      // 睫毛
+      for (let k = 0; k < 4; k++) {
+        const t = 0.2 + k * 0.18;
+        const px = lerp(ox, ix, t);
+        const py = lerp(oy, topY - 6, 1 - Math.sin(t * Math.PI));
+        stroke([[px, 415 - Math.sin(t * Math.PI) * 4], [px - 6 * sx, 400 - Math.sin(t * Math.PI) * 5]], "#2b1a15", 1.8, 0.85);
+      }
+    }
+    function browX(i, mirror) {
+      const map = mirror ? { 300: 506, 293: 476, 334: 440, 296: 416, 336: 398, 276: 512, 283: 488, 282: 462, 295: 436, 285: 410 }
+        : { 70: 212, 63: 244, 105: 280, 66: 304, 107: 320, 46: 206, 53: 232, 52: 258, 65: 284, 55: 308 };
+      return map[i] || 360;
+    }
+    drawEye(false);
+    drawEye(true);
+
+    /* 鼻子 */
+    g.save();
+    const ng = g.createLinearGradient(340, 0, 380, 0);
+    ng.addColorStop(0, "rgba(190,130,110,0)"); ng.addColorStop(0.45, "rgba(190,130,110,.22)"); ng.addColorStop(0.55, "rgba(190,130,110,.22)"); ng.addColorStop(1, "rgba(190,130,110,0)");
+    g.fillStyle = ng; g.fillRect(340, 430, 40, 140);
+    g.restore();
+    stroke([[349, 556], [346, 566], [350, 572], [360, 574]], "rgba(150,94,78,.55)", 3, 0.9);
+    stroke([[371, 556], [374, 566], [370, 572], [360, 574]], "rgba(150,94,78,.55)", 3, 0.9);
+    g.fillStyle = "rgba(255,250,246,.55)"; g.beginPath(); g.ellipse(360, 548, 5, 9, 0, 0, 7); g.fill();
+
+    /* 嘴唇 */
+    function lipPath() {
+      g.beginPath();
+      g.moveTo(310, 655);
+      g.bezierCurveTo(326, 644, 348, 640, 360, 641);
+      g.bezierCurveTo(372, 640, 394, 644, 410, 655);
+      g.bezierCurveTo(398, 678, 380, 688, 360, 688);
+      g.bezierCurveTo(340, 688, 322, 678, 310, 655);
+      g.closePath();
+    }
+    const lg = g.createLinearGradient(0, 640, 0, 690);
+    lg.addColorStop(0, "#e79b93"); lg.addColorStop(0.55, "#d77f7b"); lg.addColorStop(1, "#c96f6d");
+    lipPath(); g.fillStyle = lg; g.fill();
+    g.save(); g.strokeStyle = "rgba(140,70,66,.4)"; g.lineWidth = 1.4;
+    g.beginPath(); g.moveTo(312, 655); g.quadraticCurveTo(360, 665, 408, 655); g.stroke(); g.restore();
+    g.fillStyle = "rgba(255,255,255,.38)"; g.beginPath(); g.ellipse(352, 673, 14, 5, -0.1, 0, 7); g.fill();
+
+    /* 组装 478 点（仅填充引擎使用的点位，其余落在中心） */
+    const lm = [];
+    for (let i = 0; i < 478; i++) lm.push({ x: 0.5, y: 0.5 });
+    const set = (idx, x, y) => { lm[idx] = { x: x / W, y: y / H }; };
+
+    // 轮廓：按椭圆环生成（顶→右侧→下巴→左侧→顶）
+    const n = OVAL.length;
+    OVAL.forEach((idx, k) => {
+      const a = -Math.PI / 2 + k * (Math.PI * 2 / n);
+      let px = cx + 213 * Math.cos(a), py = 470 + 300 * Math.sin(a);
+      set(idx, px, py);
+    });
+    // 10 = 额头顶部关键点（真实人脸中它落在发际线下方的前额中上部，而非发际线本身）
+    set(10, 360, 300);
+    // 修正额头/鬓角位置，使额头更饱满
+    set(21, 176, 272); set(251, 544, 272);
+    set(127, 158, 367); set(356, 562, 367);
+    set(162, 168, 330); set(389, 552, 330);
+    set(172, 205, 665); set(397, 515, 665);   // 下颌角
+    set(58, 214, 640); set(288, 506, 640);
+    set(132, 196, 590); set(361, 524, 590);
+
+    // 左眼（画面左侧：33 外眼角，133 内眼角）
+    set(33, 232, 430); set(246, 248, 422); set(161, 262, 417); set(160, 272, 415); set(159, 282, 415);
+    set(158, 294, 418); set(157, 303, 424); set(173, 310, 430); set(133, 314, 434);
+    set(7, 248, 440); set(163, 262, 445); set(144, 274, 447); set(145, 284, 447); set(153, 297, 444);
+    set(154, 305, 439); set(155, 311, 435);
+    // 右眼（263 外眼角，362 内眼角）
+    set(263, 488, 430); set(466, 472, 422); set(388, 458, 417); set(387, 448, 415); set(386, 438, 415);
+    set(385, 426, 418); set(384, 417, 424); set(398, 410, 430); set(362, 406, 434);
+    set(249, 472, 440); set(390, 458, 445); set(373, 446, 447); set(374, 436, 447); set(380, 423, 444);
+    set(381, 415, 439); set(382, 409, 435);
+    set(468, 273, 431); set(473, 447, 431); set(469, 277, 431); set(474, 443, 431);
+    set(470, 269, 431); set(471, 281, 431); set(472, 285, 431); set(475, 439, 431); set(476, 435, 431); set(477, 431, 431);
+
+    // 眉毛
+    set(70, 212, 374); set(63, 244, 368); set(105, 280, 368); set(66, 304, 373); set(107, 320, 381);
+    set(46, 206, 382); set(53, 232, 377); set(52, 258, 376); set(65, 284, 378); set(55, 308, 385);
+    set(300, 508, 374); set(293, 476, 368); set(334, 440, 368); set(296, 416, 373); set(336, 400, 381);
+    set(276, 514, 382); set(283, 488, 377); set(282, 462, 376); set(295, 436, 378); set(285, 412, 385);
+
+    // 鼻子
+    [[168, 360, 428], [6, 360, 468], [197, 360, 504], [195, 360, 534], [5, 360, 552], [4, 360, 562], [1, 360, 566],
+     [2, 360, 570], [98, 338, 568], [327, 382, 568], [129, 321, 560], [358, 399, 560], [94, 360, 573], [97, 342, 572], [326, 378, 572]].forEach(([i, x, y]) => set(i, x, y));
+
+    // 嘴唇外圈
+    [[61, 310, 655], [185, 322, 648], [40, 340, 642], [39, 352, 641], [37, 356, 642], [0, 360, 641],
+     [267, 364, 642], [269, 368, 641], [270, 380, 642], [409, 398, 648], [291, 410, 655],
+     [375, 400, 671], [321, 384, 682], [405, 372, 687], [314, 365, 688], [17, 360, 688], [84, 355, 688],
+     [181, 348, 687], [91, 336, 682], [146, 320, 671]].forEach(([i, x, y]) => set(i, x, y));
+    // 嘴唇内圈
+    [[78, 322, 656], [191, 336, 654], [80, 350, 653], [81, 360, 654], [82, 370, 653], [13, 360, 662],
+     [312, 372, 654], [311, 384, 653], [310, 392, 654], [415, 400, 656], [308, 398, 660], [324, 386, 668],
+     [318, 372, 673], [402, 360, 672], [317, 350, 672], [14, 360, 670], [87, 354, 670], [178, 348, 672],
+     [88, 332, 668], [95, 322, 658]].forEach(([i, x, y]) => set(i, x, y));
+
+    return { canvas: c, lm: lm, demo: true };
+  }
+
+  /* ---------------- 分析引擎 ---------------- */
+  function pickBest(cands) {
+    cands.sort((a, b) => b.s - a.s);
+    const best = cands[0], second = cands[1] || { s: 0 };
+    return { name: best.name, score: best.s, confidence: clamp(0.62 + Math.max(0, best.s - second.s) * 1.15, 0.62, 0.96) };
+  }
+
+  const SHAPE_TAGS = {
+    "鹅蛋脸": ["比例均衡", "线条流畅"], "圆脸": ["面颊饱满", "幼态亲和"], "长脸": ["纵向感强", "成熟清冷"],
+    "方脸": ["下颌清晰", "气场利落"], "心形脸": ["额头饱满", "下巴收窄"], "菱形脸": ["颧骨明显", "骨相立体"]
+  };
+  const SHAPE_INFO = {
+    "鹅蛋脸": { impact: "轮廓流畅、下巴收得干净，大多数妆容都能消化。", fix: "不需要重修容，把重点放在肤色均匀与五官提亮上。" },
+    "圆脸": { impact: "面部横向感强、幼态亲和，但容易显肉。", fix: "腮红斜向上扫、下颌两侧打阴影，眼尾与眉毛适度外拉，增加纵向线条。" },
+    "长脸": { impact: "纵向感强、成熟清冷，但容易显年龄。", fix: "腮红横向打、眼妆重心放低，额头与下巴用浅色收缩，避免高挑眉。" },
+    "方脸": { impact: "下颌骨清晰、气场利落，但轮廓偏硬。", fix: "柔化下颌角：下颌阴影向内收、腮红打圆，眉形改弯不挑。" },
+    "心形脸": { impact: "额头饱满、下巴收窄，显年轻上镜。", fix: "额头两侧用发际线粉收窄，下巴留白处用高光补一点量感。" },
+    "菱形脸": { impact: "颧骨突出、骨相立体，但太阳穴容易显凹。", fix: "太阳穴与颧骨下方做提亮，腮红避开颧骨最高点，眉毛不要过度上挑。" }
+  };
+  const EYE_TAGS = {
+    "杏眼": ["圆润有神", "百搭"], "圆眼": ["幼态无辜", "适合纵向放大"], "桃花眼": ["眼尾上扬", "眼神含情"],
+    "狐狸眼": ["狭长上挑", "妩媚感"], "丹凤眼": ["细长东方", "清冷韵味"], "柳叶眼": ["线条纤细", "温柔克制"], "狗狗眼": ["眼尾下垂", "无辜感"]
+  };
+  const NOSE_TAGS = { "小巧鼻": ["秀气", "鼻头圆润"], "直鼻": ["鼻梁线条直", "干练"], "肉肉鼻": ["鼻头有肉", "亲和力"], "高挺鼻": ["立体感强", "上镜"], "短鼻": ["减龄", "幼态"], "宽鼻翼": ["鼻翼存在感强", "需鼻影收窄"] };
+  const MOUTH_TAGS = { "标准唇": ["唇形匀称", "好上色"], "薄唇": ["清冷克制", "适合扩唇"], "饱满厚唇": ["丰盈性感", "适合柔雾/镜面"], "丰盈厚唇": ["唇量感强", "全脸视觉重点"], "樱桃小唇": ["精致小巧", "适合外扩"], "微笑唇": ["唇角上扬", "亲和甜美"], "M唇": ["唇峰明显", "立体"] };
+  const BROW_TAGS = { "标准眉": ["自然协调"], "粗平眉": ["减龄元气"], "弯眉": ["柔和亲切"], "挑眉": ["有气场"], "细淡眉": ["清秀"], "野生眉": ["毛流感强"] };
+
+  function buildAnalysis(lm, canvas) {
+    const W = canvas.width, H = canvas.height;
+    const P = (i) => lm[i] || { x: 0.5, y: 0.5 };
+    const X = (i) => P(i).x * W, Y = (i) => P(i).y * H;
+    const dist = (i, j) => Math.hypot(X(i) - X(j), Y(i) - Y(j));
+    const dx = (i, j) => Math.abs(X(i) - X(j));
+    const dy = (i, j) => Math.abs(Y(i) - Y(j));
+
+    const S = dist(33, 263) || W * 0.2;
+    const faceW = dx(234, 454) || W * 0.3;
+    const topY = Y(10), chinY = Y(152);
+    /* 发际线估算：MediaPipe 的 10 号点位于前额中上部，发际线约在它上方 25% 脸长处 */
+    const hairlineY = Math.max(0, topY - 0.25 * (chinY - topY));
+    const faceH = Math.abs(chinY - hairlineY) || H * 0.4;
+    const jawW = dx(172, 397) || faceW * 0.75;
+    const foreW = dx(21, 251) || faceW * 0.85;
+
+    const v1x = X(172) - X(152), v1y = Y(172) - Y(152);
+    const v2x = X(397) - X(152), v2y = Y(397) - Y(152);
+    const chinAngle = Math.acos(clamp((v1x * v2x + v1y * v2y) / (Math.hypot(v1x, v1y) * Math.hypot(v2x, v2y) + 1e-6), -1, 1)) * 180 / Math.PI;
+
+    const eyeW = (dist(33, 133) + dist(362, 263)) / 2 || 1;
+    const eyeH = (dy(159, 145) + dy(386, 374)) / 2 || eyeW * 0.38;
+    const aspect = eyeH / eyeW;
+    const tiltL = Math.atan2(Y(133) - Y(33), Math.max(1, Math.abs(X(133) - X(33)))) * 180 / Math.PI;
+    const tiltR = Math.atan2(Y(362) - Y(263), Math.max(1, Math.abs(X(362) - X(263)))) * 180 / Math.PI;
+    const tilt = (tiltL + tiltR) / 2;
+
+    const browY = (Y(105) + Y(334)) / 2;
+    const browLowY = (Y(65) + Y(295)) / 2;
+    const eyeTopY = (Y(159) + Y(386)) / 2;
+    const subY = Y(2);
+    const eyeLineMidX = (X(33) + X(263)) / 2;
+
+    const m = {
+      W, H, S, faceW, faceH,
+      r: faceW / faceH,
+      jawRatio: jawW / faceW,
+      foreRatio: foreW / faceW,
+      chinAngle,
+      eyeW, eyeH, aspect, tilt,
+      eyeLen: eyeW / faceW,
+      eyeDistRatio: dist(133, 362) / eyeW,
+      fiveEye: (dx(127, 356) || faceW * 0.95) / eyeW,
+      beGap: (eyeTopY - browLowY) / eyeH,
+      browThick: (dy(46, 70) + dy(276, 300)) / 2 / eyeH,
+      browArch: ((Y(70) - Y(63)) + (Y(300) - Y(293))) / 2 / eyeH,
+      noseWR: dist(129, 358) / eyeW,
+      noseLenRel: (subY - browY) / faceH,
+      tipRound: dist(98, 327) / (dist(129, 358) || 1),
+      mouthWR: dist(61, 291) / eyeW,
+      lipHR: dy(0, 17) / eyeW,
+      lipRatio: dy(0, 13) / (dy(13, 17) || 1),
+      lipLift: (Y(13) - (Y(61) + Y(291)) / 2) / (dy(0, 17) || 1),
+      topY, browY, subY, chinY, hairlineY,
+      yaw: Math.abs(X(1) - eyeLineMidX) / S,
+      roll: Math.atan2(Y(263) - Y(33), X(263) - X(33)) * 180 / Math.PI,
+      faceRatioW: faceW / W,
+      faceRatioH: faceH / H
+    };
+
+    /* ---- 脸型 ---- */
+    const shape = pickBest([
+      { name: "鹅蛋脸", s: 1 - Math.abs(m.r - 0.68) * 5 - Math.abs(m.jawRatio - 0.80) * 3 - Math.abs(m.foreRatio - 0.88) * 2.2 - Math.abs(m.chinAngle - 118) / 60 },
+      { name: "圆脸", s: 1 - Math.abs(m.r - 0.80) * 6 - Math.abs(m.jawRatio - 0.86) * 2.5 - Math.abs(m.chinAngle - 128) / 50 - Math.abs(m.foreRatio - 0.88) * 2 },
+      { name: "长脸", s: 1 - Math.abs(m.r - 0.57) * 5 - Math.abs(m.jawRatio - 0.78) * 2 - Math.abs(m.chinAngle - 114) / 70 - Math.abs(m.foreRatio - 0.88) * 2 },
+      { name: "方脸", s: 1 - Math.abs(m.r - 0.74) * 4 - Math.abs(m.jawRatio - 0.92) * 5 - Math.abs(m.chinAngle - 126) / 60 - Math.abs(m.foreRatio - 0.90) * 2 },
+      { name: "心形脸", s: 1 - Math.abs(m.r - 0.69) * 4 - Math.abs(m.jawRatio - 0.68) * 4 - Math.abs(m.foreRatio - 1.0) * 3 - Math.abs(m.chinAngle - 110) / 70 },
+      { name: "菱形脸", s: 1 - Math.abs(m.r - 0.67) * 4 - Math.abs(m.jawRatio - 0.72) * 5 - Math.abs(m.foreRatio - 0.78) * 4 - Math.abs(m.chinAngle - 112) / 70 }
+    ]);
+    const faceShape = {
+      name: shape.name, confidence: shape.confidence,
+      tags: SHAPE_TAGS[shape.name],
+      evidence: "脸宽/脸长 " + fx(m.r, 2) + " · 下颌宽/面宽 " + fx(m.jawRatio, 2) + " · 额头宽/面宽 " + fx(m.foreRatio, 2) + " · 颏部夹角 " + fx(m.chinAngle, 0) + "°"
+    };
+
+    /* ---- 眼型 ---- */
+    const eye = pickBest([
+      { name: "杏眼", s: gauss(m.aspect, 0.38, 0.045) * gauss(m.tilt, 2, 4.5) * gauss(m.eyeLen, 0.185, 0.028) },
+      { name: "圆眼", s: gauss(m.aspect, 0.46, 0.05) * gauss(m.tilt, 0, 4.5) * gauss(m.eyeLen, 0.175, 0.028) },
+      { name: "桃花眼", s: gauss(m.aspect, 0.40, 0.045) * gauss(m.tilt, 6, 4.5) * gauss(m.eyeLen, 0.205, 0.030) },
+      { name: "狐狸眼", s: gauss(m.aspect, 0.36, 0.05) * gauss(m.tilt, 10, 5) * gauss(m.eyeLen, 0.20, 0.030) },
+      { name: "丹凤眼", s: gauss(m.aspect, 0.32, 0.045) * gauss(m.tilt, 8, 5) * gauss(m.eyeLen, 0.19, 0.030) },
+      { name: "柳叶眼", s: gauss(m.aspect, 0.33, 0.04) * gauss(m.tilt, 2, 4) * gauss(m.eyeLen, 0.195, 0.028) },
+      { name: "狗狗眼", s: gauss(m.aspect, 0.43, 0.05) * gauss(m.tilt, -5, 4) * gauss(m.eyeLen, 0.175, 0.030) }
+    ]);
+    /* ---- 鼻型 ---- */
+    const nose = pickBest([
+      { name: "小巧鼻", s: gauss(m.noseWR, 0.95, 0.12) * gauss(m.noseLenRel, 0.34, 0.04) * gauss(m.tipRound, 0.58, 0.09) },
+      { name: "直鼻", s: gauss(m.noseWR, 1.25, 0.12) * gauss(m.noseLenRel, 0.37, 0.04) * gauss(m.tipRound, 0.66, 0.09) },
+      { name: "肉肉鼻", s: gauss(m.noseWR, 1.45, 0.13) * gauss(m.tipRound, 0.80, 0.08) * gauss(m.noseLenRel, 0.35, 0.045) },
+      { name: "高挺鼻", s: gauss(m.noseWR, 1.20, 0.12) * gauss(m.noseLenRel, 0.41, 0.04) * gauss(m.tipRound, 0.62, 0.09) },
+      { name: "短鼻", s: gauss(m.noseLenRel, 0.30, 0.035) * gauss(m.noseWR, 1.20, 0.14) * gauss(m.tipRound, 0.68, 0.10) },
+      { name: "宽鼻翼", s: gauss(m.noseWR, 1.75, 0.14) * gauss(m.tipRound, 0.70, 0.10) * gauss(m.noseLenRel, 0.36, 0.05) }
+    ]);
+    /* ---- 唇型 ---- */
+    const wf = gauss(m.mouthWR, 1.45, 0.35);
+    const mouth = pickBest([
+      { name: "标准唇", s: gauss(m.lipHR, 0.48, 0.08) * gauss(m.lipRatio, 0.85, 0.20) * wf },
+      { name: "薄唇", s: gauss(m.lipHR, 0.33, 0.07) * gauss(m.lipRatio, 0.90, 0.22) * wf },
+      { name: "饱满厚唇", s: gauss(m.lipHR, 0.64, 0.10) * gauss(m.lipRatio, 0.78, 0.25) * wf },
+      { name: "丰盈厚唇", s: gauss(m.lipHR, 0.85, 0.12) * wf },
+      { name: "樱桃小唇", s: gauss(m.mouthWR, 1.02, 0.12) * gauss(m.lipHR, 0.44, 0.09) * gauss(m.lipRatio, 0.9, 0.2) },
+      { name: "微笑唇", s: gauss(m.lipHR, 0.50, 0.10) * gauss(m.lipLift, 0.18, 0.10) * wf * 0.95 },
+      { name: "M唇", s: gauss(m.lipHR, 0.52, 0.10) * gauss(m.lipRatio, 1.05, 0.18) * wf * 0.9 }
+    ]);
+    /* ---- 眉形 ---- */
+    const brow = pickBest([
+      { name: "标准眉", s: gauss(m.browThick, 0.28, 0.10) * gauss(m.browArch, 0.32, 0.14) },
+      { name: "粗平眉", s: gauss(m.browThick, 0.42, 0.10) * gauss(m.browArch, 0.18, 0.12) },
+      { name: "弯眉", s: gauss(m.browThick, 0.28, 0.11) * gauss(m.browArch, 0.52, 0.14) },
+      { name: "挑眉", s: gauss(m.browThick, 0.30, 0.10) * gauss(m.browArch, 0.72, 0.14) },
+      { name: "细淡眉", s: gauss(m.browThick, 0.16, 0.07) * gauss(m.browArch, 0.35, 0.15) },
+      { name: "野生眉", s: gauss(m.browThick, 0.40, 0.10) * gauss(m.browArch, 0.42, 0.16) }
+    ]);
+    const features = {
+      eye: { name: eye.name, confidence: eye.confidence, tags: EYE_TAGS[eye.name], evidence: "眼裂宽高比 " + fx(m.aspect, 2) + " · 外眼角倾斜 " + (m.tilt >= 0 ? "+" : "") + fx(m.tilt, 1) + "° · 眼宽/面宽 " + fx(m.eyeLen, 2) },
+      nose: { name: nose.name, confidence: nose.confidence, tags: NOSE_TAGS[nose.name], evidence: "鼻宽/眼宽 " + fx(m.noseWR, 2) + " · 鼻长/脸长 " + fx(m.noseLenRel, 2) + " · 鼻头宽/鼻宽 " + fx(m.tipRound, 2) },
+      mouth: { name: mouth.name, confidence: mouth.confidence, tags: MOUTH_TAGS[mouth.name], evidence: "唇宽/眼宽 " + fx(m.mouthWR, 2) + " · 唇高/眼宽 " + fx(m.lipHR, 2) + " · 上/下唇厚比 " + fx(m.lipRatio, 2) },
+      brow: { name: brow.name, confidence: brow.confidence, tags: BROW_TAGS[brow.name], evidence: "眉厚/眼裂高 " + fx(m.browThick, 2) + " · 眉峰起伏 " + fx(m.browArch, 2) + " · 眉眼间距 " + fx(m.beGap, 2) + " 倍眼裂高" }
+    };
+
+    /* ---- 三庭五眼 ---- */
+    const uT = Math.max(1, m.browY - hairlineY), mT = Math.max(1, m.subY - m.browY), lT = Math.max(1, m.chinY - m.subY);
+    const totalT = uT + mT + lT;
+    let pct = [Math.round(uT / totalT * 100), Math.round(mT / totalT * 100), Math.round(lT / totalT * 100)];
+    if (pct[0] + pct[1] + pct[2] !== 100) pct[1] += 100 - (pct[0] + pct[1] + pct[2]);
+
+    const thirdsDev = pct.map((x) => x - 33.33);
+    let thirdsEval;
+    const worstIdx = thirdsDev.reduce((bi, v, i) => (Math.abs(v) > Math.abs(thirdsDev[bi]) ? i : bi), 0);
+    if (Math.abs(thirdsDev[worstIdx]) <= 2.5) {
+      thirdsEval = "上 / 中 / 下三庭接近标准 1 : 1 : 1，面部比例均衡。";
+    } else if (thirdsDev[worstIdx] > 0) {
+      thirdsEval = ["上庭", "中庭", "下庭"][worstIdx] + "偏长（约占 " + pct[worstIdx] + "%），其余两庭相对偏短，整体仍在协调范围。";
+    } else {
+      thirdsEval = ["上庭", "中庭", "下庭"][worstIdx] + "偏短（约占 " + pct[worstIdx] + "%），其余两庭占比相对偏大。";
+    }
+    const fiveEyeEval = m.fiveEye > 5.2 ? "偏宽" : (m.fiveEye < 4.8 ? "偏窄" : "标准");
+
+    const proportions = {
+      three_courts_pct: pct,
+      three_courts_eval: thirdsEval,
+      five_eye_units: fx(m.fiveEye, 2),
+      five_eye_eval: fiveEyeEval,
+      eye_distance_ratio: fx(m.eyeDistRatio, 2),
+      brow_eye_gap_ratio: fx(m.beGap, 2),
+      upper_to_lower_lip: fx(m.lipRatio, 2) + " : 1"
+    };
+
+    /* ---- 修正建议 ---- */
+    const tipCand = [];
+    if (pct[0] > 36) tipCand.push({ s: pct[0] - 36, t: "上庭偏长：用空气刘海、胎毛刘海或发际线阴影缩短额头留白，眉毛可略微上挑。" });
+    if (pct[0] < 30) tipCand.push({ s: 30 - pct[0], t: "上庭偏短：避免厚重齐刘海压额头，适合露额或侧分，眉毛保持清淡。" });
+    if (pct[1] > 36) tipCand.push({ s: pct[1] - 36, t: "中庭偏长：腮红横向扫在面中并带过鼻梁，眼妆重心放下眼睑与卧蚕，视觉缩短中庭。" });
+    if (pct[1] < 30) tipCand.push({ s: 30 - pct[1], t: "中庭偏短：适合纵向放大眼妆，腮红斜向上提，鼻影重点放在山根。" });
+    if (pct[2] > 37) tipCand.push({ s: pct[2] - 37, t: "下庭偏长：唇妆可适当外扩，下巴留白处用高光补充，下颌阴影向上收；避免下唇过厚。" });
+    if (pct[2] < 30) tipCand.push({ s: 30 - pct[2], t: "下庭偏短：减少下巴高光，唇峰描清晰，避免浓重下颌阴影。" });
+    if (m.eyeDistRatio > 1.2) tipCand.push({ s: (m.eyeDistRatio - 1.2) * 20, t: "眼距偏宽：眉头向内延伸、内眼角眼线拉近，鼻影从眉头自然衔接，避免眼尾过度拉长。" });
+    if (m.eyeDistRatio < 0.95) tipCand.push({ s: (0.95 - m.eyeDistRatio) * 20, t: "眼距偏窄：眉头间距拉开、眼尾向外延展，眼头提亮，避免内眼角加深。" });
+    if (m.beGap > 1.3) tipCand.push({ s: (m.beGap - 1.3) * 8, t: "眉眼间距偏宽：压低眉毛下缘、填满眉下空隙，眼影向上晕染，减少眉眼间的疲惫感。" });
+    if (m.beGap < 0.95) tipCand.push({ s: (0.95 - m.beGap) * 8, t: "眉眼间距偏窄：修高眉下杂毛、眉形改为上挑，眼影控制在上眼皮 1/2 以内。" });
+    if (m.fiveEye > 5.2) tipCand.push({ s: (m.fiveEye - 5.2) * 8, t: "五眼偏宽（面侧留白多）：眼尾与眉尾向外延展，两侧做修容内收，减少面侧空白。" });
+    if (m.fiveEye < 4.8) tipCand.push({ s: (4.8 - m.fiveEye) * 8, t: "五眼偏窄（太阳穴留白不足）：眼尾与眉尾收窄，腮红向面中集中，太阳穴提亮。" });
+    if (m.jawRatio > 0.88) tipCand.push({ s: (m.jawRatio - 0.88) * 15, t: "下颌偏宽：下颌角两侧用修容向内收，腮红打圆并上移，避免方头腮红。" });
+    if (m.noseWR > 1.12) tipCand.push({ s: (m.noseWR - 1.12) * 12, t: "鼻翼偏宽：鼻影从眉头沿鼻梁两侧向下，鼻翼外侧收暗、鼻尖点高光，视觉收窄鼻头。" });
+    if (m.tipRound > 0.72) tipCand.push({ s: (m.tipRound - 0.72) * 12, t: "鼻头偏圆：修容重点在鼻头两侧与鼻小柱，高光上移到鼻梁中段，避免鼻尖大面积提亮。" });
+    if (m.lipHR < 0.36) tipCand.push({ s: (0.36 - m.lipHR) * 12, t: "唇部偏薄：用唇线笔沿唇缘向外扩 1mm，唇中叠水光，避免过深色压薄唇形。" });
+    if (m.lipHR > 0.70) tipCand.push({ s: (m.lipHR - 0.70) * 12, t: "唇部偏厚：优先柔雾/丝绒质地，唇周用遮瑕收边，避免满涂高光唇蜜；唇色越浅越显清爽。" });
+    tipCand.sort((a, b) => b.s - a.s);
+    let proportionTips = tipCand.slice(0, 5).map((x) => x.t);
+    if (proportionTips.length < 3) {
+      proportionTips.push("整体比例没有明显短板：把重心放在肤色均匀与「" + features.brow.name + " × " + features.eye.name + "」的衔接上即可。");
+      proportionTips.push("三庭均衡的人最怕妆容过满：底妆薄、眉毛清楚、气色到位，三处到位就够。");
+      proportionTips.push("可以大胆尝试不同色系，只需守住一个原则：全脸只留一个视觉重点。");
+    }
+
+    /* ---- 质量 ------------------------------------------------ */
+    const warnings = [];
+    if (m.faceRatioW < 0.2 || m.faceRatioH < 0.24) warnings.push("人脸在画面中占比偏小，关键点相对误差会变大；建议靠近镜头重拍。");
+    if (m.yaw > 0.17) warnings.push("脸部有轻微侧转（鼻尖偏离中线约 " + fx(m.yaw * 100, 0) + "% 眼距），侧脸会影响脸型与五眼测量。");
+    if (Math.abs(m.roll) > 10) warnings.push("头部有约 " + fx(Math.abs(m.roll), 0) + "° 的倾斜，测量结果已按旋转校正，但正头拍摄更准。");
+    if (m.topY < H * 0.008 || m.chinY > H * 0.995) warnings.push("额头或下巴贴近画面边缘，可能有轮廓点被裁切，建议留出头顶空间重拍。");
+    try {
+      const ctx = canvas.getContext("2d");
+      const x0 = Math.max(0, Math.floor(Math.min(X(234), X(454)))), x1 = Math.min(W, Math.ceil(Math.max(X(234), X(454))));
+      const y0 = Math.max(0, Math.floor(Math.min(topY, Y(234)))), y1 = Math.min(H, Math.ceil(chinY));
+      if (x1 - x0 > 4 && y1 - y0 > 4) {
+        const data = ctx.getImageData(x0, y0, x1 - x0, y1 - y0).data;
+        let sum = 0, n = 0;
+        for (let i = 0; i < data.length; i += 4 * 37) {
+          sum += data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114; n++;
+        }
+        const luma = n ? sum / n : 128;
+        if (luma < 78) warnings.push("整体光线偏暗（平均亮度 " + fx(luma, 0) + "/255），肤色与唇色判断可能有偏差，建议补光后重拍。");
+        else if (luma > 218) warnings.push("画面偏亮、高光可能过曝（平均亮度 " + fx(luma, 0) + "/255），细节会被吃掉。");
+      }
+    } catch (err) { /* 忽略跨域画布读取问题 */ }
+
+    /* ---- 五官画像 traits ------------------------------------- */
+    const shapeInfo = SHAPE_INFO[shape.name];
+    const traits = [
+      {
+        name: "脸型轮廓", finding: shape.name + "：脸宽/脸长 " + fx(m.r, 2) + "，下颌/面宽 " + fx(m.jawRatio, 2) + "，颏角 " + fx(m.chinAngle, 0) + "°",
+        impact: shapeInfo.impact, fix: shapeInfo.fix
+      },
+      {
+        name: "三庭比例", finding: pct[0] + "% / " + pct[1] + "% / " + pct[2] + "%（上 / 中 / 下）",
+        impact: Math.abs(thirdsDev[worstIdx]) <= 2.5 ? "三庭接近 1:1:1，比例是加分项。" : ["上庭", "中庭", "下庭"][worstIdx] + (thirdsDev[worstIdx] > 0 ? "偏长" : "偏短") + "，会改变视觉年龄与气质重心。",
+        fix: proportionTips[0]
+      },
+      {
+        name: "五眼与眼距", finding: "五眼指数 " + fx(m.fiveEye, 2) + "（标准 5），内眼角间距/单眼宽 " + fx(m.eyeDistRatio, 2) + "，眼型为" + eye.name,
+        impact: m.fiveEye > 5.2 ? "面侧留白偏多，正面看脸容易显宽。" : m.fiveEye < 4.8 ? "太阳穴留白不足，五官显得集中。" : "五眼比例标准，眼距适中，五官分布舒展。",
+        fix: proportionTips.find((t) => t.indexOf("五眼") >= 0 || t.indexOf("眼距") >= 0) || "眼距标准：眉尾与眼尾自然对齐即可，不必刻意内收或外拉。"
+      },
+      {
+        name: "眉眼间距", finding: fx(m.beGap, 2) + " 倍眼裂高（" + brow.name + "，眉厚约为眼裂高的 " + fx(m.browThick, 2) + "）",
+        impact: m.beGap > 1.3 ? "眉眼间距偏宽，素颜容易显疲惫或显年龄。" : m.beGap < 0.95 ? "眉眼间距偏窄，五官紧凑、稍显严肃。" : "眉眼间距适中，眼周留白舒服。",
+        fix: proportionTips.find((t) => t.indexOf("眉眼") >= 0) || "眉眼间距标准：保持眉下缘干净，把眉峰放在黑眼球外侧即可。"
+      },
+      {
+        name: "唇部量感", finding: mouth.name + "：唇高/眼宽 " + fx(m.lipHR, 2) + "，上/下唇厚比 " + fx(m.lipRatio, 2) + "，唇宽/眼宽 " + fx(m.mouthWR, 2),
+        impact: m.lipHR > 0.70 ? "唇部量感大、存在感强，适合作为全脸视觉重点。" : m.lipHR < 0.36 ? "唇部量感偏小，素颜下半脸容易显得留白过多。" : "唇部量感适中，唇形条件好，容易上色。",
+        fix: proportionTips.find((t) => t.indexOf("唇") >= 0) || "唇形标准：选与腮红同色系的唇色最不容易出错。"
+      }
+    ];
+
+    /* ---- 特征向量 ---- */
+    const round = clamp((m.r - 0.56) / (0.80 - 0.56), 0, 1);
+    const sharp = clamp(0.5 * clamp((m.jawRatio - 0.68) / (0.95 - 0.68), 0, 1) + 0.3 * clamp((135 - m.chinAngle) / (135 - 100), 0, 1) + 0.2 * clamp((m.noseLenRel - 0.28) / 0.08, 0, 1), 0, 1);
+    const bigEye = clamp(0.6 * clamp((m.eyeLen - 0.15) / 0.075, 0, 1) + 0.4 * clamp((m.aspect - 0.30) / 0.16, 0, 1), 0, 1);
+    const fullLip = clamp((m.lipHR - 0.30) / (0.62 - 0.30), 0, 1);
+    const thickBrow = clamp((m.browThick - 0.14) / (0.42 - 0.14), 0, 1);
+    const youth = clamp(0.3 * round + 0.35 * bigEye + 0.2 * fullLip + 0.15 * clamp((132 - m.chinAngle) / 30, 0, 1), 0, 1);
+
+    return { metrics: m, face_shape: faceShape, features: features, proportions: proportions, proportion_tips: proportionTips, warnings: warnings, traits: traits, vector: [round, sharp, bigEye, fullLip, thickBrow, youth] };
+  }
+
+  /* ---------------- 风格匹配与方案生成 ---------------- */
+  function styleDistance(vec, target) {
+    let s = 0;
+    for (let i = 0; i < vec.length; i++) { const d = vec[i] - target[i]; s += d * d; }
+    return Math.sqrt(s / vec.length) * 0.012;
+  }
+
+  function rankStyles(A) {
+    return STYLES.map((st) => ({ key: st.key, name: st.name, tagline: st.tagline, paletteName: st.palette_name, occasion: st.occasion, swatch: st.swatch, distance: styleDistance(A.vector, st.target) }))
+      .sort((a, b) => a.distance - b.distance);
+  }
+
+  function buildSteps(A, st) {
+    const m = A.metrics, pct = A.proportions.three_courts_pct;
+    const tips = {
+      base: ["用打湿后挤干的海绵蛋轻压，底妆比手指推更服帖", pct[2] > 36 ? "下巴与下颌边缘用余粉带过，不要堆厚，避免下庭更重" : "鼻翼、嘴角用余粉轻带，避免卡粉"],
+      brow: [m.beGap > 1.3 ? "眉头压低 1mm、眉下缘填满，缩短眉眼间距" : (m.beGap < 0.95 ? "只画眉尾、眉头留空，避免眉眼更挤" : "眉尾长度以「眼尾—鼻翼」连线延长线为准"), "画完用螺旋刷把眉头刷散，边缘才不僵硬"],
+      eye: [m.tilt > 6 ? "眼尾上挑已明显，眼线只贴根部，不再向上加角度" : (m.tilt < -2 ? "外眼角略垂，眼尾可抬高 2mm 平衡" : "眼尾顺着眼型自然延长即可"), "下眼影范围控制在眼尾后 1/3，避免显脏"],
+      contour: [m.jawRatio > 0.88 ? "下颌角两侧由外向内打阴影，收窄下半脸" : (m.r < 0.68 ? "额头两侧与下巴尖轻扫，视觉缩短脸长" : "只修鼻侧与发际线，面部留白足够干净"), "修容一定要少量多次，边缘用干净刷子晕开"],
+      blush: [m.fiveEye > 5.2 ? "腮红外缘不超过外眼角垂直线，把颜色收在面中" : (m.eyeDistRatio > 1.2 ? "腮红横向扫、带过鼻梁，缩短眼距" : "腮红最高点不超过鼻翼上方水平线"), "下手前先抖粉，宁少勿多"],
+      lip: [m.lipHR > 0.58 ? "唇周先遮瑕收边，再在用色上做渐变" : (m.lipHR < 0.36 ? "唇线笔向外扩 1mm 描形，再填色" : "唇峰用唇刷描出清晰边缘"), "第一遍薄涂后抿掉，第二遍只叠唇中，持久度更好"]
+    };
+    const shapeInfo = SHAPE_INFO[A.face_shape.name];
+    return [
+      { part: "底妆", title: "先让肤色干净，再谈妆感", detail: st.how.base, tips: tips.base },
+      { part: "眉妆", title: "眉形定住整张脸的框架", detail: st.how.brow, tips: tips.brow },
+      { part: "眼妆", title: "眼影打底，眼线收形", detail: st.how.eye + " " + st.how.liner, tips: tips.eye },
+      { part: "修容", title: "只修该修的两笔", detail: "沿鼻侧与下颌线少量多次扫上修容，面中、鼻梁与下巴尖用浅色提亮，边缘充分晕开。" + shapeInfo.fix, tips: tips.contour },
+      { part: "腮红", title: "用腮红调整面部留白", detail: st.how.blush, tips: tips.blush },
+      { part: "唇妆", title: "唇形决定最后的气质", detail: st.how.lip, tips: tips.lip }
+    ];
+  }
+
+  function buildMoles(A) {
+    const m = A.metrics;
+    const items = [];
+    if (m.eyeDistRatio > 1.08) items.push({ name: "泪痣", position: "左眼外眼角正下方约 4–5mm（卧蚕外侧）", reason: "眼距略宽，泪痣能把视觉重心拉回眼周，增加故事感" });
+    else items.push({ name: "泪痣", position: "右眼外眼角下方约 3mm", reason: "眼距适中，小面积泪痣能打破面中留白，增加记忆点" });
+    if (m.mouthWR < 1.22) items.push({ name: "嘴角痣", position: "右嘴角斜下方 3mm", reason: "唇宽偏小，嘴角痣可制造「欲说还休」的氛围感" });
+    else items.push({ name: "鼻侧小痣", position: "鼻翼外侧上方约 5mm", reason: "鼻型线条干净，小痣增加随性感，也不会抢唇妆重点" });
+    return { note: "氛围痣是可选加分项：用深棕眼线液笔轻点，干透后压一层散粉更自然，全脸一次最多两颗。", items: items };
+  }
+
+  function composeData(A, ranked, styleKey) {
+    const chosen = ranked.find((r) => r.key === styleKey) || ranked[0];
+    const st = STYLES.find((s) => s.key === chosen.key);
+    const second = ranked.find((r) => r.key !== chosen.key);
+    const pct = A.proportions.three_courts_pct;
+    const distStr = fx(chosen.distance, 4);
+
+    const extraAvoid = [];
+    if (pct[1] > 36) extraAvoid.push("不要在下眼睑下方大面积打高光，会进一步拉长中庭");
+    if (A.metrics.beGap > 1.3) extraAvoid.push("不要把眉毛画得太高太细，会显得眉眼更空");
+    if (A.metrics.lipHR < 0.36) extraAvoid.push("避免过浅的裸色唇，下半脸会更没精神");
+    if (A.metrics.fiveEye > 5.2) extraAvoid.push("不要只拉长眼尾而不做面侧修容，脸会显得更宽");
+
+    const makeup = {
+      summary: "你的脸型属于" + A.face_shape.name + "，三庭比例约 " + pct.join(" : ") + "，" + A.features.eye.name + "、" + A.features.mouth.name + "。" +
+        "12 套妆容原型里最匹配的是「" + st.name + "」——" + st.tagline + "；这张脸的重点放在：" + st.focus.join("、") + "。",
+      style: {
+        key: st.key, name: st.name, tagline: st.tagline, occasion: st.occasion, difficulty: st.difficulty,
+        keywords: st.keywords, palette_name: st.palette_name, auto_distance: distStr,
+        switch_note: "当前是系统按你的五官数据最匹配的一套（匹配距 " + distStr + "）。下面按与你的脸的客观适配度排序，想看别的风格点一下即可换妆。"
+      },
+      palette: st.palette,
+      proportion_tips: A.proportion_tips,
+      steps: buildSteps(A, st),
+      avoid: st.avoid.concat(extraAvoid).slice(0, 6),
+      eye_brow: {
+        note: "你的眉眼间距约 " + fx(A.metrics.beGap, 2) + " 倍眼裂高（" + (A.metrics.beGap > 1.3 ? "偏宽" : A.metrics.beGap < 0.95 ? "偏窄" : "适中") + "），眉厚约 " + fx(A.metrics.browThick, 2) + " 倍眼裂高；下面按「" + st.name + "」给出眼妆与眉形细节。",
+        items: st.eyeBrow
+      },
+      moles: buildMoles(A),
+      face_profile: {
+        archetype_name: st.name,
+        why: "把五官测量换算成 6 维特征向量（圆润度 / 锐利度 / 眼睛量感 / 唇部量感 / 眉部量感 / 幼态度），再与 12 套妆容原型逐一比对：「" + st.name + "」与你的脸距离最近（匹配距 " + distStr + "），紧随其后的是「" + second.name + "」（匹配距 " + fx(second.distance, 4) + "）。",
+        focus: st.focus,
+        ranking: ranked.slice(0, 3).map((r) => ({ name: r.name, distance: fx(r.distance, 4) })),
+        traits: A.traits,
+        note: "画像来自照片上的 478 个面部关键点，按几何比例换算（上庭的发际线由额头关键点向上外推约 25% 脸长估算）；不含肤色冷暖、鼻梁高度等 2D 照片难以精确判定的维度。"
+      }
+    };
+
+    return {
+      face_shape: A.face_shape,
+      features: A.features,
+      proportions: A.proportions,
+      quality: { warnings: A.warnings },
+      makeup: makeup,
+      styles: ranked.map((r) => ({ key: r.key, name: r.name, tagline: r.tagline, palette: r.paletteName, occasion: r.occasion, swatch: r.swatch, distance: fx(r.distance, 4), is_best: r.key === ranked[0].key })),
+      margins: { metrics: A.metrics }
+    };
+  }
+
+  /* ---------------- 绘图 ---------------- */
+  function hexA(hex, a) {
+    const h = hex.replace("#", "");
+    const n = parseInt(h.length === 3 ? h.replace(/(.)/g, "$1$1") : h, 16);
+    return "rgba(" + ((n >> 16) & 255) + "," + ((n >> 8) & 255) + "," + (n & 255) + "," + clamp(a, 0, 1) + ")";
+  }
+
+  function tracePath(g, pts, close) {
+    if (!pts.length) return;
+    g.beginPath();
+    g.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length - 1; i++) {
+      const mx = (pts[i].x + pts[i + 1].x) / 2, my = (pts[i].y + pts[i + 1].y) / 2;
+      g.quadraticCurveTo(pts[i].x, pts[i].y, mx, my);
+    }
+    const last = pts[pts.length - 1];
+    if (pts.length > 1) g.lineTo(last.x, last.y);
+    if (close) g.closePath();
+  }
+
+  function annotate(base, lm) {
+    const W = base.width, H = base.height;
+    const out = document.createElement("canvas"); out.width = W; out.height = H;
+    const g = out.getContext("2d"); g.drawImage(base, 0, 0);
+    const P = (i) => ({ x: (lm[i] || { x: 0.5, y: 0.5 }).x * W, y: (lm[i] || { x: 0.5, y: 0.5 }).y * H });
+    const lw = Math.max(1.2, W * 0.0015);
+
+    const browY = (P(105).y + P(334).y) / 2, subY = P(2).y, topY = P(10).y, chinY = P(152).y;
+
+    /* 三庭分界虚线 */
+    g.save();
+    g.setLineDash([Math.max(6, W * 0.007), Math.max(5, W * 0.006)]);
+    g.lineWidth = lw; g.strokeStyle = "rgba(44,160,104,.82)";
+    [browY, subY].forEach((y) => { g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); });
+    g.setLineDash([]);
+    const labels = [["上庭", topY, browY], ["中庭", browY, subY], ["下庭", subY, chinY]];
+    const fs = Math.max(12, W * 0.017);
+    g.font = "600 " + fs + "px -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif";
+    labels.forEach(([txt, y0, y1]) => {
+      const cy = (y0 + y1) / 2, tw = g.measureText(txt).width;
+      g.fillStyle = "rgba(255,255,255,.82)";
+      const bx = 10, by = cy - fs * 0.85, bw = tw + 16, bh = fs * 1.55, rr = bh / 2;
+      g.beginPath(); g.moveTo(bx + rr, by); g.arcTo(bx + bw, by, bx + bw, by + bh, rr); g.arcTo(bx + bw, by + bh, bx, by + bh, rr); g.arcTo(bx, by + bh, bx, by, rr); g.arcTo(bx, by, bx + bw, by, rr); g.closePath(); g.fill();
+      g.fillStyle = "rgba(38,120,84,.95)"; g.textBaseline = "middle";
+      g.fillText(txt, bx + 8, cy + 1);
+    });
+    g.restore();
+
+    /* 蓝色轮廓 */
+    g.save();
+    g.lineJoin = "round"; g.lineCap = "round";
+    g.lineWidth = lw * 1.25; g.strokeStyle = "rgba(52,104,196,.92)";
+    const ovalPts = OVAL.map((i) => {
+      const q = P(i);
+      if (i === 10) {
+        /* 10 号点位于前额中上部，画轮廓时按两侧邻点抬回发际线高度，避免轮廓出现凹口 */
+        const limY = Math.min(P(338).y, P(109).y) - 4;
+        return { x: q.x, y: Math.min(q.y, limY) };
+      }
+      return q;
+    });
+    tracePath(g, ovalPts, true); g.stroke();
+    [L_EYE_TOP, R_EYE_TOP, LIPS_OUTER].forEach((arr) => { tracePath(g, arr.map(P), true); g.stroke(); });
+    [L_EYE_BOT, R_EYE_BOT, L_BROW_UP, L_BROW_LOW, R_BROW_UP, R_BROW_LOW, NOSE_BRIDGE, LIPS_INNER].forEach((arr) => { tracePath(g, arr.map(P), false); g.stroke(); });
+
+    /* 瞳孔 */
+    g.strokeStyle = "rgba(52,104,196,.75)"; g.lineWidth = lw;
+    [468, 473].forEach((i) => {
+      const c = P(i); const r = Math.max(3, W * 0.011);
+      g.beginPath(); g.arc(c.x, c.y, r, 0, Math.PI * 2); g.stroke();
+      g.fillStyle = "rgba(52,104,196,.45)"; g.beginPath(); g.arc(c.x, c.y, Math.max(1.2, r * 0.28), 0, Math.PI * 2); g.fill();
+    });
+    g.restore();
+
+    /* 鼻部关键点（橙点） */
+    g.save();
+    NOSE_DOTS.forEach((i) => {
+      const c = P(i);
+      g.fillStyle = "rgba(242,140,56,.95)";
+      g.beginPath(); g.arc(c.x, c.y, Math.max(2, W * 0.0028), 0, Math.PI * 2); g.fill();
+      g.fillStyle = "rgba(255,255,255,.85)";
+      g.beginPath(); g.arc(c.x, c.y, Math.max(0.8, W * 0.001), 0, Math.PI * 2); g.fill();
+    });
+    g.restore();
+
+    /* 角标水印 */
+    g.save();
+    g.font = "600 " + Math.max(10, W * 0.0135) + "px -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif";
+    g.textAlign = "right"; g.textBaseline = "bottom";
+    g.fillStyle = "rgba(40,52,72,.55)";
+    g.fillText("478 pts · 妆研 Face Studio · 本机分析", W - W * 0.018, H - H * 0.018);
+    g.restore();
+
+    return out.toDataURL("image/jpeg", 0.92);
+  }
+
+  /* ---------------- 本机试妆渲染 ---------------- */
+  function renderMakeup(base, lm, st, strength) {
+    const k = clamp(strength, 0, 1.25);
+    if (k <= 0.001) return base.toDataURL("image/jpeg", 0.92);
+    const W = base.width, H = base.height;
+    const out = document.createElement("canvas"); out.width = W; out.height = H;
+    const g = out.getContext("2d"); g.drawImage(base, 0, 0);
+    const P = (i) => { const q = lm[i] || { x: 0.5, y: 0.5 }; return { x: q.x * W, y: q.y * H }; };
+    const p = st.paint;
+    const faceW = Math.abs(P(454).x - P(234).x) || W * 0.4;
+    const u = faceW / 430;
+    const eyeWpx = Math.hypot(P(133).x - P(33).x, P(133).y - P(33).y) || faceW * 0.19;
+    const eyeHpx = Math.max(2, (Math.abs(P(145).y - P(159).y) + Math.abs(P(374).y - P(386).y)) / 2) || eyeWpx * 0.38;
+    const mouthW = Math.hypot(P(291).x - P(61).x, P(291).y - P(61).y) || eyeWpx * 1.2;
+    const faceH = Math.abs(P(152).y - P(10).y) || H * 0.6;
+    const filt = (px) => { g.filter = px > 0 ? "blur(" + px + "px)" : "none"; };
+    const fmt = (v) => Math.round(v * 100) / 100;
+
+    /* ① 底妆：柔和提亮面部 */
+    g.save();
+    g.globalCompositeOperation = "soft-light";
+    g.globalAlpha = clamp(0.30 * k, 0, 0.5);
+    g.fillStyle = p.base;
+    tracePath(g, OVAL.map(P), true); g.fill();
+    g.restore();
+
+    /* ② 修容：鼻侧 + 下颌 */
+    g.save();
+    filt(7 * u);
+    g.lineCap = "round"; g.lineJoin = "round";
+    g.strokeStyle = p.liner;
+    g.globalAlpha = clamp(0.13 * k, 0, 0.22);
+    g.lineWidth = Math.max(2, 6 * u);
+    const bridge = NOSE_BRIDGE.slice(0, 5).map(P);
+    const off = Math.max(2, 7 * u);
+    tracePath(g, bridge.map((q) => ({ x: q.x - off, y: q.y })), false); g.stroke();
+    tracePath(g, bridge.map((q) => ({ x: q.x + off, y: q.y })), false); g.stroke();
+    const jaw = [P(132), P(58), P(172), P(136), P(150), P(149), P(176), P(152), P(400), P(377), P(378), P(379), P(397), P(288), P(361)];
+    g.globalAlpha = clamp(0.10 * k, 0, 0.2);
+    g.lineWidth = Math.max(2, 9 * u);
+    tracePath(g, jaw, false); g.stroke();
+    g.restore();
+
+    /* ③ 高光：额头 / 鼻梁 / 下巴 */
+    g.save();
+    g.globalCompositeOperation = "screen";
+    g.fillStyle = p.highlight;
+    filt(12 * u);
+    const hl = (cx, cy, rx, ry, alpha) => {
+      g.globalAlpha = clamp(alpha * k * 0.35, 0, 0.5);
+      g.beginPath(); g.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); g.fill();
+    };
+    const p10 = P(10), p152 = P(152), p168 = P(168), p1 = P(1);
+    hl(p10.x, p10.y + faceH * 0.10, faceW * 0.16, faceH * 0.035, 0.5);
+    hl(lerp(p168.x, p1.x, 0.55), lerp(p168.y, p1.y, 0.55), faceW * 0.012, faceH * 0.085, 0.55);
+    hl(p152.x, p152.y - faceH * 0.035, faceW * 0.06, faceH * 0.02, 0.45);
+    g.restore();
+
+    /* ④ 腮红 */
+    g.save();
+    filt(1 * u);
+    [[33, 61], [263, 291]].forEach(([a, b]) => {
+      const A0 = P(a), B0 = P(b), N = P(1);
+      const cx = lerp((A0.x + B0.x) / 2, N.x, 0.26);
+      const cy = lerp((A0.y + B0.y) / 2, N.y, 0.12) + faceH * 0.012;
+      const rad = faceW * 0.20;
+      const rg = g.createRadialGradient(cx, cy, rad * 0.04, cx, cy, rad);
+      const aMax = clamp(0.40 * k * p.blushAmt * 2.0, 0, 0.6);
+      rg.addColorStop(0, hexA(p.blush, aMax));
+      rg.addColorStop(0.55, hexA(p.blush, aMax * 0.45));
+      rg.addColorStop(1, hexA(p.blush, 0));
+      g.fillStyle = rg;
+      g.beginPath(); g.arc(cx, cy, rad, 0, Math.PI * 2); g.fill();
+    });
+    g.restore();
+
+    /* ⑤ 眼影 */
+    const paintEyeShadow = (o, i, topIdx, botIdx) => {
+      const oP = P(o), iP = P(i), bP = P(botIdx);
+      const ex = (oP.x + iP.x) / 2, ey = (oP.y + iP.y) / 2;
+      const ang = Math.atan2(iP.y - oP.y, iP.x - oP.x);
+      const rx = eyeWpx * 0.80, ry = eyeHpx * 1.55;
+      g.save();
+      g.translate(ex, ey - eyeHpx * 0.55);
+      g.rotate(ang);
+      g.beginPath(); g.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2); g.clip();
+      const rg = g.createRadialGradient(0, eyeHpx * 0.55, eyeHpx * 0.18, 0, eyeHpx * 0.4, rx);
+      const eMax = clamp(0.50 * k * p.eyeAmt * 1.8, 0, 0.62);
+      rg.addColorStop(0, hexA(p.eye, eMax));
+      rg.addColorStop(0.6, hexA(p.eye, eMax * 0.5));
+      rg.addColorStop(1, hexA(p.eye, 0));
+      g.fillStyle = rg; g.fillRect(-rx, -ry, rx * 2, ry * 2);
+      g.restore();
+    };
+    paintEyeShadow(33, 133, 159, 145);
+    paintEyeShadow(263, 362, 386, 374);
+
+    /* ⑥ 眼线 + 睫毛 */
+    g.save();
+    g.lineCap = "round"; g.lineJoin = "round";
+    const lashAmt = clamp(p.lash, 0, 1);
+    const drawLiner = (topArr, outerIdx, innerIdx) => {
+      const pts = topArr.map(P);
+      g.save();
+      g.strokeStyle = p.liner;
+      g.globalAlpha = clamp(0.86 * k, 0, 0.95);
+      g.lineWidth = Math.max(1.3, eyeWpx * 0.032 * (0.75 + 0.25 * k));
+      tracePath(g, pts, false); g.stroke();
+      /* 眼尾小翅膀 */
+      const o = P(outerIdx), i = P(innerIdx);
+      const ux = Math.sign(o.x - i.x) || 1;
+      const L = eyeWpx * (0.10 + 0.26 * p.wing) * clamp(k, 0.4, 1.2) * 1.6;
+      if (L > 1) {
+        g.lineWidth = Math.max(1.2, eyeWpx * 0.028 * (0.75 + 0.25 * k));
+        g.beginPath(); g.moveTo(o.x, o.y);
+        g.quadraticCurveTo(o.x + ux * L * 0.55, o.y - L * 0.20, o.x + ux * L, o.y - L * 0.52);
+        g.stroke();
+      }
+      /* 睫毛：沿上眼睑靠眼尾 2/3 */
+      const n = Math.round(3 + 4 * lashAmt);
+      g.lineWidth = Math.max(0.9, eyeWpx * 0.012);
+      for (let j = 0; j < n; j++) {
+        const t = (j + 0.5) / (n + 0.5) * 0.68;
+        const idx = Math.min(pts.length - 2, Math.floor(t * (pts.length - 1)));
+        const q = pts[idx];
+        const len = eyeWpx * (0.07 + 0.05 * lashAmt) * (0.7 + 0.3 * k);
+        g.save(); g.globalAlpha = clamp(0.42 * k * lashAmt, 0, 0.75);
+        g.beginPath(); g.moveTo(q.x, q.y);
+        g.lineTo(q.x + ux * len * 0.55, q.y - len);
+        g.stroke(); g.restore();
+      }
+      g.restore();
+    };
+    drawLiner(L_EYE_TOP, 33, 133);
+    drawLiner(R_EYE_TOP, 263, 362);
+    g.restore();
+
+    /* ⑦ 眉毛 */
+    g.save();
+    g.fillStyle = p.brow;
+    g.globalAlpha = clamp(0.56 * k, 0, 0.78);
+    filt(1.2 * u);
+    const paintBrow = (up, low) => {
+      const pts = up.map(P).concat(low.slice().reverse().map(P));
+      tracePath(g, pts, true); g.fill();
+    };
+    paintBrow(L_BROW_UP, L_BROW_LOW);
+    paintBrow(R_BROW_UP, R_BROW_LOW);
+    g.restore();
+
+    /* ⑧ 唇妆 */
+    g.save();
+    const lipPts = LIPS_OUTER.map(P);
+    g.globalAlpha = clamp(0.52 * k, 0, 0.68);
+    g.fillStyle = p.lip;
+    tracePath(g, lipPts, true); g.fill();
+    g.globalCompositeOperation = "multiply";
+    g.globalAlpha = clamp(0.38 * k, 0, 0.55);
+    tracePath(g, lipPts, true); g.fill();
+    g.restore();
+
+    /* 唇蜜高光 */
+    const gloss = clamp(p.lipGloss * k, 0, 0.65);
+    if (gloss > 0.04) {
+      g.save();
+      g.globalCompositeOperation = "screen";
+      filt(3 * u);
+      const lowC = P(17), midC = P(13);
+      const gy = lerp(midC.y, lowC.y, 0.55), gx = lowC.x;
+      const rx = mouthW * 0.22, ry = Math.max(2, Math.abs(lowC.y - midC.y) * 0.55);
+      const rg = g.createRadialGradient(gx, gy, 1, gx, gy, rx);
+      rg.addColorStop(0, "rgba(255,255,255," + fmt(gloss) + ")");
+      rg.addColorStop(1, "rgba(255,255,255,0)");
+      g.fillStyle = rg;
+      g.beginPath(); g.ellipse(gx, gy, rx, ry, 0, 0, Math.PI * 2); g.fill();
+      g.restore();
+    }
+
+    return out.toDataURL("image/jpeg", 0.92);
+  }
+
+  /* ---------------- MediaPipe 加载（CDN，首次联网） ---------------- */
+  const VISION_URLS = [
+    "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs",
+    "https://fastly.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs",
+    "https://unpkg.com/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs"
+  ];
+  const MODEL_URLS = [
+    "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
+    "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/latest/face_landmarker.task"
+  ];
+
+  let landmarker = null;
+  let landmarkerPromise = null;
+
+  async function getLandmarker() {
+    if (landmarker) return landmarker;
+    if (!landmarkerPromise) {
+      landmarkerPromise = (async () => {
+        let vision = null, base = "", lastErr = null;
+        for (const url of VISION_URLS) {
+          try {
+            vision = await import(url);
+            base = url.slice(0, url.lastIndexOf("/"));
+            break;
+          } catch (e) { lastErr = e; }
+        }
+        if (!vision) throw new Error("无法加载 MediaPipe 视效库（网络受限）");
+        const fileset = await vision.FilesetResolver.forVisionTasks(base + "/wasm");
+        for (const modelUrl of MODEL_URLS) {
+          for (const delegate of ["GPU", "CPU"]) {
+            try {
+              return await vision.FaceLandmarker.createFromOptions(fileset, {
+                baseOptions: { modelAssetPath: modelUrl, delegate: delegate },
+                runningMode: "IMAGE",
+                numFaces: 1,
+                outputFaceBlendshapes: false,
+                outputFacialTransformationMatrixes: false
+              });
+            } catch (e) { lastErr = e; }
+          }
+        }
+        throw (lastErr || new Error("人脸模型加载失败"));
+      })();
+    }
+    try {
+      landmarker = await landmarkerPromise;
+      return landmarker;
+    } catch (e) {
+      landmarkerPromise = null;
+      throw e;
+    }
+  }
+
+  /* ---------------- 状态与 UI ---------------- */
+  const state = { base: null, lm: null, before: "", analysis: null, ranked: null, data: null, strength: 1.1, busy: false };
+  let strengthTimer = null;
+
   const dropzone = $("dropzone");
   const fileInput = $("fileInput");
   const cameraInput = $("cameraInput");
   const errorBox = $("errorBox");
   const loading = $("loading");
   const strengthRange = $("strengthRange");
-  let strengthTimer = null;
-
   const report = $("report");
   const previewCard = $("previewCard");
   const tryonCard = $("tryonCard");
@@ -796,11 +2082,13 @@ html.no-splash .splash { display: none !important; }
   const compareOverlay = $("compareOverlay");
   const compareLine = $("compareLine");
 
-  let currentData = null;
-  let lastDataUrl = null;
-  let currentStrength = 1.1;
-  let styleBusy = false;
-
+  function showError(msg) { errorBox.textContent = msg; errorBox.hidden = false; }
+  function clearError() { errorBox.hidden = true; errorBox.textContent = ""; }
+  function setLoading(on, title, sub) {
+    loading.hidden = !on;
+    if (title) { const t = loading.querySelector("strong"); if (t) t.textContent = title; }
+    if (sub) { const p = loading.querySelector("p"); if (p) p.textContent = sub; }
+  }
   function syncCompare() {
     const v = Number(compareRange.value);
     compareOverlay.style.clipPath = "inset(0 0 0 " + v + "%)";
@@ -808,14 +2096,9 @@ html.no-splash .splash { display: none !important; }
   }
   compareRange.addEventListener("input", syncCompare);
 
-  function esc(s) {
-    return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({
-      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
-    }[c]));
+  function strengthText(v) {
+    return v === 0 ? "素颜" : (v < 45 ? "淡妆" : (v < 85 ? "自然妆" : (v <= 110 ? "精致妆" : "浓妆")));
   }
-  function showError(msg) { errorBox.textContent = msg; errorBox.hidden = false; }
-  function clearError() { errorBox.hidden = true; errorBox.textContent = ""; }
-  function setLoading(on) { loading.hidden = !on; }
 
   function fileToDataUrl(file) {
     return new Promise((resolve, reject) => {
@@ -825,75 +2108,26 @@ html.no-splash .splash { display: none !important; }
       reader.readAsDataURL(file);
     });
   }
-
-  async function sendDataUrl(dataUrl) {
-    currentStrength = 1.1;
-    setLoading(true);
-    report.hidden = true;
-    previewCard.hidden = true;
-    tryonCard.hidden = true;
-    try {
-      const resp = await fetch("/api/analyze", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ image: dataUrl, strength: currentStrength })
-      });
-      const data = await resp.json();
-      if (!resp.ok || !data.ok) {
-        showError(data.error || "分析失败，请换一张照片重试。");
-        return;
-      }
-      currentData = data;
-      lastDataUrl = dataUrl;
-      render(data);
-    } catch (err) {
-      showError("无法连接到分析服务，请确认后端已启动（python app.py）。错误信息：" + err.message);
-    } finally {
-      setLoading(false);
-    }
+  function loadImage(dataUrl) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error("图片解码失败，请换一张 JPG / PNG 重试。"));
+      img.src = dataUrl;
+    });
+  }
+  function drawBase(img) {
+    const MAX = 1280;
+    const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+    const s = Math.min(1, MAX / Math.max(w, h));
+    const c = document.createElement("canvas");
+    c.width = Math.max(1, Math.round(w * s)); c.height = Math.max(1, Math.round(h * s));
+    const g = c.getContext("2d");
+    g.drawImage(img, 0, 0, c.width, c.height);
+    return c;
   }
 
-  async function handleImageFile(file) {
-    if (!file) return;
-    if (!file.type.startsWith("image/")) {
-      showError("请选择图片文件（JPG / PNG / WEBP / BMP）。");
-      return;
-    }
-    if (file.size > 18 * 1024 * 1024) {
-      showError("图片超过 18MB，请压缩后再上传。");
-      return;
-    }
-    clearError();
-    try {
-      const dataUrl = await fileToDataUrl(file);
-      await sendDataUrl(dataUrl);
-    } catch (e) {
-      showError(e.message || "读取图片失败");
-    }
-  }
-
-  async function pasteFromClipboard() {
-    clearError();
-    if (!navigator.clipboard || !navigator.clipboard.read) {
-      showError("当前环境不支持一键读取剪贴板，请按 Ctrl + V 粘贴，或点「选择照片」上传。");
-      return;
-    }
-    try {
-      const items = await navigator.clipboard.read();
-      for (const item of items) {
-        const type = item.types.find((t) => t.startsWith("image/"));
-        if (type) {
-          const blob = await item.getType(type);
-          await handleImageFile(blob);
-          return;
-        }
-      }
-      showError("剪贴板里没有图片。请先复制一张照片，再点此按钮，或按 Ctrl + V 粘贴。");
-    } catch (err) {
-      showError("无法读取剪贴板（可能是权限限制）。请按 Ctrl + V 粘贴，或在独立浏览器打开后点「选择照片」。");
-    }
-  }
-
+  /* ---------------- 报告渲染 ---------------- */
   function render(data, keepView) {
     const makeup = data.makeup;
     const style = makeup.style;
@@ -917,7 +2151,7 @@ html.no-splash .splash { display: none !important; }
         "</div></div>"
     ).join("");
 
-    // 客观五官画像与定制妆容逻辑：把「分析了什么、为什么这么化」直接展示给用户
+    /* 五官画像与定制逻辑 */
     const pf = makeup.face_profile;
     if (pf && pf.traits && pf.traits.length) {
       $("profileTag").textContent = pf.archetype_name ? "原型库逐一比对命中" : "五官客观测量";
@@ -951,7 +2185,7 @@ html.no-splash .splash { display: none !important; }
       ["眼型", data.features.eye],
       ["鼻型", data.features.nose],
       ["嘴型", data.features.mouth],
-      ["眉形", data.features.brow],
+      ["眉形", data.features.brow]
     ];
     $("featureGrid").innerHTML = dims.map(([kind, f]) => {
       const pct = Math.round((f.confidence || 0) * 100);
@@ -977,7 +2211,7 @@ html.no-splash .splash { display: none !important; }
       ["五眼指数（约 5 为标准）", p.five_eye_units + " · " + p.five_eye_eval],
       ["内眼角间距 / 单眼宽", p.eye_distance_ratio],
       ["眉眼间距 / 眼裂高", p.brow_eye_gap_ratio],
-      ["下唇 / 上唇厚度比", p.upper_to_lower_lip],
+      ["上唇 / 下唇厚度比", p.upper_to_lower_lip]
     ];
     $("propStats").innerHTML = stats.map(([k, v]) =>
       '<div class="stat-box"><div class="stat-label">' + esc(k) + '</div><div class="stat-value">' + esc(v) + "</div></div>"
@@ -1009,14 +2243,15 @@ html.no-splash .splash { display: none !important; }
     previewCard.hidden = false;
 
     if (data.makeup_preview) {
-      $("beforeImg").src = lastDataUrl || data.annotated_image;
+      $("beforeImg").src = state.before || data.annotated_image;
       $("afterImg").src = data.makeup_preview;
       $("downloadMakeup").href = data.makeup_preview;
       compareRange.value = "50";
       syncCompare();
-      strengthRange.value = String(Math.round(currentStrength * 100));
-      const sv = Number(strengthRange.value);
-      $("strengthValue").textContent = sv === 0 ? "素颜" : (sv < 45 ? "淡妆" : (sv < 85 ? "自然妆" : (sv <= 110 ? "精致妆" : "浓妆")));
+      const sv = Math.round(state.strength * 100);
+      strengthRange.value = String(sv);
+      $("strengthValue").textContent = strengthText(sv);
+
       const eb = makeup.eye_brow;
       if (eb && eb.items && eb.items.length) {
         let ebHtml = "<strong>眼妆细节与眉形建议</strong>";
@@ -1081,52 +2316,98 @@ html.no-splash .splash { display: none !important; }
     $("switchCard").hidden = false;
   }
 
-  async function switchStyle(key) {
-    if (styleBusy || !currentData) return;
-    styleBusy = true;
+  /* ---------------- 核心流程 ---------------- */
+  function processBase(base, lm) {
+    const A = buildAnalysis(lm, base);
+    const ranked = rankStyles(A);
+    state.base = base;
+    state.lm = lm;
+    state.analysis = A;
+    state.ranked = ranked;
+    state.before = base.toDataURL("image/jpeg", 0.92);
+    state.strength = 1.1;
+
+    const st = STYLES.find((s) => s.key === ranked[0].key);
+    const data = composeData(A, ranked, ranked[0].key);
+    data.annotated_image = annotate(base, lm);
+    data.makeup_preview = renderMakeup(base, lm, st, state.strength);
+    state.data = data;
+    render(data, false);
+  }
+
+  async function handleFile(file) {
+    if (!file) return;
+    if (!file.type || !file.type.startsWith("image/")) {
+      showError("请选择图片文件（JPG / PNG / WEBP / BMP）。");
+      return;
+    }
+    if (file.size > 20 * 1024 * 1024) {
+      showError("图片超过 20MB，请压缩后再上传。");
+      return;
+    }
+    clearError();
+    const firstTime = !landmarker;
+    setLoading(true,
+      firstTime ? "正在加载 478 点人脸模型…" : "正在分析面部特征…",
+      firstTime ? "首次使用需联网下载约 3MB 模型，之后浏览器会缓存" : "提取 478 个面部关键点并计算五官比例");
+    try {
+      const dataUrl = await fileToDataUrl(file);
+      const img = await loadImage(dataUrl);
+      const base = drawBase(img);
+
+      let lm = null;
+      try {
+        const lmk = await getLandmarker();
+        const res = lmk.detect(base);
+        lm = res && res.faceLandmarks && res.faceLandmarks[0];
+      } catch (err) {
+        setLoading(false);
+        showError("478 点人脸模型加载失败（首次使用需联网下载约 3MB 模型，之后浏览器会缓存）。请检查网络后重试，或先点「示例体验」离线查看完整效果。");
+        return;
+      }
+      if (!lm) {
+        setLoading(false);
+        showError("没有检测到人脸：请使用正脸、光线均匀、无遮挡的素颜照片重试。");
+        return;
+      }
+      await new Promise((r) => setTimeout(r, 40));
+      processBase(base, lm);
+    } catch (err) {
+      showError(err.message || "处理失败，请换一张照片重试。");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function runDemo() {
+    clearError();
+    const demo = demoPortrait();
+    processBase(demo.canvas, demo.lm);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function switchStyle(key) {
+    if (state.busy || !state.data) return;
+    state.busy = true;
     $("switchCard").classList.add("busy");
     try {
-      const resp = await fetch("/api/restyle", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ style: key, strength: currentStrength })
-      });
-      const data = await resp.json();
-      if (!resp.ok || !data.ok) { showError(data.error || "切换风格失败。"); return; }
-      currentData = data;
+      const st = STYLES.find((s) => s.key === key);
+      if (!st) return;
+      const data = composeData(state.analysis, state.ranked, key);
+      data.annotated_image = state.data.annotated_image;
+      data.makeup_preview = renderMakeup(state.base, state.lm, st, state.strength);
+      state.data = data;
       render(data, true);
       $("tryonCard").scrollIntoView({ behavior: "smooth", block: "center" });
     } catch (err) {
-      showError("切换风格时无法连接服务：" + err.message);
+      showError(err.message || "切换风格失败，请重试。");
     } finally {
-      styleBusy = false;
+      state.busy = false;
       $("switchCard").classList.remove("busy");
     }
   }
 
-  strengthRange.addEventListener("input", () => {
-    const v = Number(strengthRange.value);
-    currentStrength = v / 100.0;
-    $("strengthValue").textContent = v === 0 ? "素颜" : (v < 45 ? "淡妆" : (v < 85 ? "自然妆" : (v <= 110 ? "精致妆" : "浓妆")));
-    clearTimeout(strengthTimer);
-    strengthTimer = setTimeout(async () => {
-      try {
-        const resp = await fetch("/api/rerender", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ strength: v / 100.0 })
-        });
-        const d = await resp.json();
-        if (d.ok && d.makeup_preview) {
-          $("afterImg").src = d.makeup_preview;
-          $("downloadMakeup").href = d.makeup_preview;
-          if (currentData) currentData.makeup_preview = d.makeup_preview;
-        }
-      } catch (err) { /* 忽略调节过程中的网络抖动 */ }
-    }, 120);
-  });
-
-  // 事件绑定
+  /* ---------------- 事件绑定 ---------------- */
   dropzone.addEventListener("click", (e) => {
     if (e.target.closest("button") || e.target.closest("a")) return;
     fileInput.click();
@@ -1135,10 +2416,11 @@ html.no-splash .splash { display: none !important; }
     if (e.key === "Enter" || e.key === " ") { e.preventDefault(); fileInput.click(); }
   });
   $("btnPick").addEventListener("click", (e) => { e.stopPropagation(); fileInput.click(); });
-  $("btnPaste").addEventListener("click", (e) => { e.stopPropagation(); pasteFromClipboard(); });
   $("btnCamera").addEventListener("click", (e) => { e.stopPropagation(); cameraInput.click(); });
-  fileInput.addEventListener("change", () => { handleImageFile(fileInput.files[0]); fileInput.value = ""; });
-  cameraInput.addEventListener("change", () => { handleImageFile(cameraInput.files[0]); cameraInput.value = ""; });
+  const btnDemo = $("btnDemo");
+  if (btnDemo) btnDemo.addEventListener("click", (e) => { e.stopPropagation(); runDemo(); });
+  fileInput.addEventListener("change", () => { handleFile(fileInput.files[0]); fileInput.value = ""; });
+  cameraInput.addEventListener("change", () => { handleFile(cameraInput.files[0]); cameraInput.value = ""; });
 
   ["dragenter", "dragover"].forEach((ev) => dropzone.addEventListener(ev, (e) => {
     e.preventDefault(); dropzone.classList.add("dragover");
@@ -1148,18 +2430,19 @@ html.no-splash .splash { display: none !important; }
   }));
   dropzone.addEventListener("drop", (e) => {
     const f = e.dataTransfer && e.dataTransfer.files[0];
-    if (f) handleImageFile(f);
+    if (f) handleFile(f);
   });
   document.addEventListener("paste", (e) => {
     const items = e.clipboardData && e.clipboardData.items;
     if (!items) return;
     for (const it of items) {
-      if (it.type.startsWith("image/")) {
-        handleImageFile(it.getAsFile());
+      if (it.type && it.type.indexOf("image/") === 0) {
+        handleFile(it.getAsFile());
         break;
       }
     }
   });
+
   $("styleGrid").addEventListener("click", (e) => {
     const chip = e.target.closest(".style-chip");
     if (chip && chip.dataset.key) switchStyle(chip.dataset.key);
@@ -1175,10 +2458,11 @@ html.no-splash .splash { display: none !important; }
     setTimeout(() => { el.textContent = old; }, 1200);
   });
   $("btnExport").addEventListener("click", () => {
-    if (!currentData) return;
-    const clean = Object.assign({}, currentData);
+    if (!state.data) return;
+    const clean = Object.assign({}, state.data);
     delete clean.annotated_image;
     delete clean.makeup_preview;
+    delete clean.margins;
     const blob = new Blob([JSON.stringify(clean, null, 2)], { type: "application/json;charset=utf-8" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
@@ -1188,13 +2472,32 @@ html.no-splash .splash { display: none !important; }
   });
   $("btnPrint").addEventListener("click", () => window.print());
   $("btnReset").addEventListener("click", () => {
-    currentData = null; lastDataUrl = null; currentStrength = 1.1;
+    state.base = null; state.lm = null; state.before = ""; state.analysis = null;
+    state.ranked = null; state.data = null; state.strength = 1.1;
     report.hidden = true; previewCard.hidden = true; tryonCard.hidden = true;
     $("profileCard").hidden = true; $("switchCard").hidden = true; clearError();
     window.scrollTo({ top: 0, behavior: "smooth" });
   });
 
-  // ---- 进入画面 ----
+  strengthRange.addEventListener("input", () => {
+    const v = Number(strengthRange.value);
+    state.strength = v / 100.0;
+    $("strengthValue").textContent = strengthText(v);
+    clearTimeout(strengthTimer);
+    strengthTimer = setTimeout(() => {
+      if (!state.data || !state.base) return;
+      try {
+        const key = state.data.makeup.style.key;
+        const st = STYLES.find((s) => s.key === key);
+        const url = renderMakeup(state.base, state.lm, st, state.strength);
+        state.data.makeup_preview = url;
+        $("afterImg").src = url;
+        $("downloadMakeup").href = url;
+      } catch (err) { /* 忽略调节过程中的偶发渲染问题 */ }
+    }, 90);
+  });
+
+  /* ---------------- 进入画面 ---------------- */
   (function () {
     const splash = $("splash"), enter = $("splashEnter"), replay = $("splashReplay");
     if (!splash || !enter) return;
@@ -1204,7 +2507,7 @@ html.no-splash .splash { display: none !important; }
     function enterStudio() {
       if (entered) return;
       entered = true;
-      try { sessionStorage.setItem("fs_entered", "1"); } catch (e) { /* 隐私模式下忽略 */ }
+      try { sessionStorage.setItem("fs_entered", "1"); } catch (e) { /* 隐私模式忽略 */ }
       root.classList.remove("splash-active");
       splash.classList.add("leaving");
       setTimeout(() => {
@@ -1220,10 +2523,9 @@ html.no-splash .splash { display: none !important; }
       root.classList.remove("no-splash");
       root.classList.add("splash-active");
       entered = false;
-      // 重新播放入场与描线动画
       try {
         splash.getAnimations({ subtree: true }).forEach((a) => { a.cancel(); a.play(); });
-      } catch (err) { /* 老浏览器静态显示即可 */ }
+      } catch (err) { /* 老浏览器静态显示 */ }
       window.scrollTo({ top: 0, behavior: "smooth" });
     }
     enter.addEventListener("click", enterStudio);
