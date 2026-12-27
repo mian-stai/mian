@@ -1,108 +1,1242 @@
-<!doctype html>
+<!DOCTYPE html>
+<!-- 妆研 Face Studio · 自包含单文件版：CSS 与 JS 已内联，双击即可查看界面；
+     完整功能需配合后端 app.py 运行（原版在 templates/index.html） -->
 <html lang="zh-CN">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#f7f5f2" />
-    <title>妆研室 · AI 人脸试妆</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Noto+Serif+SC:wght@400;500;600;700&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="styles.css" />
-    <script defer src="app.js"></script>
-  </head>
-  <body>
-    <header class="topbar">
-      <a class="brand" href="#" aria-label="妆研室首页"><span class="brand-mark">妆</span><span>妆研室</span></a>
-      <div class="topbar-center"><span class="live-dot"></span> 本地人脸试妆 <span class="topbar-divider">·</span> 照片不会上传</div>
-      <a class="topbar-link" href="#privacy">隐私说明 <span aria-hidden="true">↗</span></a>
-    </header>
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>妆研 Face Studio · 素颜面部分析与妆容推荐</title>
+  <style>
+:root {
+  --bg: #f6f8fb;
+  --card: #ffffff;
+  --text: #273344;
+  --muted: #78869a;
+  --border: #e5eaf1;
+  --primary: #d9637d;
+  --primary-soft: #fdf0f3;
+  --accent: #4a72a8;
+  --accent-soft: #eef4fb;
+  --shadow: 0 4px 18px rgba(34, 56, 90, 0.055);
+  --radius: 16px;
+}
 
-    <main>
-      <section class="intro">
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Hiragino Sans GB", sans-serif;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.topbar {
+  background: rgba(255, 255, 255, 0.9);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--border);
+  position: sticky;
+  top: 0;
+  z-index: 10;
+}
+.topbar-inner {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 14px 26px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.brand { display: flex; align-items: center; gap: 12px; }
+.brand-mark {
+  width: 42px; height: 42px; border-radius: 12px;
+  background: linear-gradient(135deg, #e37c94, #c95370);
+  color: #fff; font-size: 21px; font-weight: 700;
+  display: flex; align-items: center; justify-content: center;
+  box-shadow: 0 5px 14px rgba(217, 99, 125, 0.28);
+}
+.brand h1 { margin: 0; font-size: 19px; font-weight: 700; letter-spacing: 0.3px; }
+.brand h1 span { font-size: 12px; color: var(--muted); font-weight: 500; margin-left: 4px; }
+.brand p { margin: 0; color: var(--muted); font-size: 12px; }
+.privacy-pill {
+  display: inline-flex; align-items: center; gap: 7px;
+  background: #eef8f3; color: #2c805c;
+  border: 1px solid #d5eee2; border-radius: 999px;
+  padding: 6px 13px; font-size: 12px; font-weight: 500;
+}
+.privacy-pill .dot { width: 7px; height: 7px; border-radius: 50%; background: #37a876; }
+
+.container {
+  max-width: 1280px;
+  margin: 24px auto 50px;
+  padding: 0 26px;
+  display: grid;
+  grid-template-columns: 360px minmax(0, 1fr);
+  gap: 22px;
+  align-items: start;
+}
+.left-col, .right-col { display: flex; flex-direction: column; gap: 18px; }
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 20px 22px;
+}
+.card-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 10px; margin-bottom: 14px;
+}
+.card h2 { margin: 0; font-size: 16px; font-weight: 700; }
+.card h3 { margin: 0 0 10px; font-size: 14px; font-weight: 700; }
+.hint { color: var(--muted); font-size: 12px; }
+.muted { color: var(--muted); font-size: 12px; }
+
+.browser-tip {
+  background: #fff9ec; border: 1px solid #f2e2bd; color: #8a6a2f;
+  border-radius: 10px; padding: 9px 12px; font-size: 11.5px; margin-bottom: 12px;
+}
+.browser-tip a { color: #4a72a8; font-weight: 700; }
+
+.hidden-input {
+  position: absolute; width: 1px; height: 1px;
+  opacity: 0; overflow: hidden; pointer-events: none;
+}
+
+.dropzone {
+  border: 2px dashed #cfdae8;
+  border-radius: 14px;
+  background: #fafcff;
+  padding: 26px 16px 22px;
+  text-align: center;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  outline: none;
+}
+.dropzone:hover, .dropzone:focus-visible, .dropzone.dragover {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+.dz-icon { color: var(--primary); margin-bottom: 6px; }
+.dz-title { margin: 0 0 4px; font-weight: 650; font-size: 14px; }
+.dz-sub { margin: 0 0 16px; color: var(--muted); font-size: 12px; }
+.dz-actions { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+
+.btn {
+  border: 1px solid transparent; border-radius: 10px;
+  padding: 9px 14px; font-size: 13px; font-weight: 600;
+  cursor: pointer; transition: all 0.18s ease; font-family: inherit;
+}
+.btn-primary { background: var(--primary); color: #fff; }
+.btn-primary:hover { background: #c95470; transform: translateY(-1px); }
+.btn-outline { background: #fff; color: var(--text); border-color: #d8e0ea; }
+.btn-outline:hover { border-color: var(--accent); color: var(--accent); }
+.link-btn { color: var(--accent); font-size: 12px; text-decoration: none; font-weight: 600; }
+.link-btn:hover { text-decoration: underline; }
+
+.error-box {
+  margin-top: 12px; padding: 11px 13px; border-radius: 10px;
+  background: #fff2f2; border: 1px solid #f5cfcf; color: #b54545; font-size: 13px;
+}
+.loading {
+  margin-top: 14px; padding: 14px; border-radius: 12px;
+  background: var(--accent-soft); border: 1px solid #d9e6f5;
+  display: flex; align-items: center; gap: 13px;
+}
+.loading strong { display: block; font-size: 13px; color: #2c5486; }
+.loading p { margin: 2px 0 0; font-size: 12px; color: #5b7ba3; }
+.spinner {
+  width: 24px; height: 24px; flex: none;
+  border: 3px solid #cddff3; border-top-color: var(--accent);
+  border-radius: 50%; animation: spin 0.8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.preview-card img { width: 100%; border-radius: 12px; display: block; border: 1px solid var(--border); }
+.caption { margin: 9px 0 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
+
+.tryon-card { border-color: #f0d8e0; }
+.tryon-card .card-head h2 { color: #a84360; }
+.compare {
+  position: relative; width: 100%; overflow: hidden;
+  border-radius: 12px; border: 1px solid var(--border);
+  background: #f3f5f8; user-select: none;
+}
+.compare-img { display: block; width: 100%; height: auto; }
+.compare-overlay { position: absolute; inset: 0; clip-path: inset(0 0 0 50%); }
+.compare-overlay .compare-img { width: 100%; height: 100%; object-fit: cover; }
+.compare-line {
+  position: absolute; top: 0; bottom: 0; left: 50%; width: 2px;
+  background: #fff; box-shadow: 0 0 6px rgba(0, 0, 0, 0.35);
+  transform: translateX(-50%); pointer-events: none; z-index: 3;
+}
+.compare-handle {
+  position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+  width: 34px; height: 34px; border-radius: 50%; background: #fff;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
+}
+.compare-handle::after {
+  content: "‹ ›"; display: flex; align-items: center; justify-content: center;
+  width: 100%; height: 100%; color: var(--primary); font-size: 15px; font-weight: 700; letter-spacing: 1px;
+}
+.compare-tag {
+  position: absolute; top: 12px; z-index: 3; pointer-events: none;
+  background: rgba(255, 255, 255, 0.88); color: #3a4758;
+  border-radius: 999px; padding: 3px 11px; font-size: 11px; font-weight: 700;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.12);
+}
+.tag-before { left: 12px; }
+.tag-after { right: 12px; color: var(--primary); }
+.compare-range {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  margin: 0; opacity: 0; cursor: ew-resize; z-index: 4;
+}
+.strength-row {
+  display: flex; align-items: center; gap: 10px; margin-top: 10px;
+  padding: 8px 12px; background: #f6f8fc; border-radius: 9px;
+}
+.strength-label { font-size: 12px; color: #4d5c70; font-weight: 600; white-space: nowrap; }
+.strength-row input[type="range"] { flex: 1; accent-color: var(--primary); cursor: pointer; }
+.strength-value { font-size: 11.5px; color: var(--primary); font-weight: 600; min-width: 52px; text-align: right; }
+
+.eye-brow-note {
+  margin-top: 10px; padding: 10px 12px; font-size: 12px; color: #4d5c70;
+  background: #f5f8fd; border-left: 3px solid #5b86c4;
+  border-radius: 0 8px 8px 0; line-height: 1.55;
+}
+.eye-brow-note strong { display: block; margin-bottom: 4px; color: #335d94; font-size: 12.5px; }
+.eb-summary { color: #4d5c70; margin-bottom: 6px; }
+.eb-list { list-style: none; margin: 0; padding: 0; }
+.eb-list li { padding: 4px 0; border-top: 1px dashed #dbe3ee; }
+.eb-list li:first-child { border-top: 0; }
+.eb-list .eb-part { display: inline-block; min-width: 34px; font-weight: 700; color: #335d94; }
+.eb-list .eb-need { color: #9c3d58; font-weight: 600; }
+.eb-list .eb-how { color: #6d7d92; }
+
+.mole-note {
+  margin-top: 10px; padding: 9px 12px; font-size: 12px; color: #7a4454;
+  background: #fdf5f7; border-left: 3px solid var(--primary);
+  border-radius: 0 8px 8px 0; line-height: 1.5;
+}
+.mole-note strong { display: block; margin-bottom: 4px; color: #9c3d58; font-size: 12.5px; }
+.mole-summary { color: #7a4454; }
+.mole-list { margin: 6px 0 0; padding-left: 18px; }
+.mole-list li { margin-bottom: 4px; color: #6b4752; }
+.mole-list li:last-child { margin-bottom: 0; }
+.mole-list b { color: #9c3d58; }
+
+.profile-note {
+  margin: 0 0 10px; padding: 10px 12px; font-size: 12.5px; line-height: 1.6;
+  color: #7a4454; background: #fdf5f7; border-left: 3px solid var(--primary);
+  border-radius: 0 8px 8px 0;
+}
+.profile-decision {
+  margin: 0 0 10px; padding: 11px 13px; border: 1px solid #f0dfe6;
+  border-radius: 10px; background: #fffafb; font-size: 12px; line-height: 1.6;
+}
+.pd-arch { display: flex; align-items: baseline; gap: 8px; }
+.pd-arch strong { font-size: 14px; color: #a03a5c; }
+.pd-label { display: inline-block; min-width: 92px; font-weight: 600; color: #9c3d58; font-size: 11.5px; }
+.pd-why { margin: 5px 0 7px; color: #5c6a7d; }
+.pd-focus, .pd-ranking { margin-top: 3px; color: #4d5c70; }
+.pd-ranking { color: #6d7d92; font-size: 11.5px; }
+.profile-traits { display: grid; gap: 8px; }
+.profile-trait {
+  padding: 9px 11px; border: 1px solid var(--border); border-radius: 10px;
+  background: #fcfdff; font-size: 12px; line-height: 1.55;
+}
+.profile-trait .pt-name { font-weight: 700; color: #335d94; font-size: 12.5px; }
+.profile-trait .pt-finding { color: #6d7d92; margin-left: 6px; }
+.profile-trait .pt-row { margin-top: 3px; color: #4d5c70; }
+.profile-trait .pt-label { display: inline-block; min-width: 44px; font-weight: 600; color: #9c3d58; }
+
+.tips-card { background: #fbfcfe; }
+.tips-card ul { margin: 0 0 12px; padding-left: 18px; color: #4d5c70; font-size: 12.5px; }
+.tips-card li { margin-bottom: 4px; }
+.disclaimer {
+  margin: 0; padding: 10px 12px; border-radius: 9px;
+  background: #f2f5f9; color: #6d7d92; font-size: 11.5px; line-height: 1.55;
+}
+
+.summary-banner {
+  background: linear-gradient(120deg, #fdf1f4 0%, #f2f6fd 100%);
+  border: 1px solid #f2dce4; border-radius: var(--radius);
+  padding: 16px 20px; font-size: 14px; font-weight: 600; color: #5b3c48;
+  box-shadow: var(--shadow);
+}
+
+.tag { border-radius: 999px; padding: 3px 11px; font-size: 11.5px; font-weight: 600; }
+.tag-soft { background: var(--primary-soft); color: var(--primary); }
+.style-hero h3 { margin: 0 0 4px; font-size: 22px; color: #2d3a4d; font-weight: 800; }
+.style-hero p { margin: 0 0 10px; }
+.chips { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 10px; }
+.chip { background: #f1f5fa; color: #4d6482; border-radius: 7px; padding: 3px 9px; font-size: 11.5px; font-weight: 600; }
+.occasion { margin: 0; font-size: 12.5px; color: #5d6c80; }
+.subhead { margin: 18px 0 10px; font-size: 13px; font-weight: 700; color: #3d4b5e; }
+.subhead span { font-weight: 500; margin-left: 6px; }
+.palette { display: grid; grid-template-columns: repeat(auto-fill, minmax(115px, 1fr)); gap: 10px; }
+.swatch { border: 1px solid var(--border); border-radius: 11px; overflow: hidden; cursor: pointer; background: #fff; transition: transform 0.15s ease; }
+.swatch:hover { transform: translateY(-2px); }
+.swatch-color { height: 46px; }
+.swatch-info { padding: 7px 9px; }
+.swatch-name { font-size: 12px; font-weight: 650; }
+.swatch-use { font-size: 10.5px; color: var(--muted); }
+.swatch-hex { font-size: 10px; color: #9aa8b8; font-family: ui-monospace, Consolas, monospace; }
+
+.feature-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(215px, 1fr)); gap: 12px; }
+.feature-card { border: 1px solid var(--border); border-radius: 12px; padding: 14px 15px; background: #fcfdff; }
+.feature-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.feature-kind { font-size: 11.5px; color: var(--muted); font-weight: 600; }
+.feature-name { font-size: 16px; font-weight: 750; color: #2b3b50; margin: 3px 0 8px; }
+.conf-row { display: flex; align-items: center; gap: 7px; margin-bottom: 7px; }
+.conf-bar { flex: 1; height: 5px; border-radius: 99px; background: #e8edf4; overflow: hidden; }
+.conf-fill { height: 100%; border-radius: 99px; background: linear-gradient(90deg, #e58ca2, #d9637d); }
+.conf-num { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.feature-evidence { font-size: 11.5px; color: #6c7b8e; margin: 0 0 6px; }
+.feature-tags { display: flex; flex-wrap: wrap; gap: 5px; }
+.ftag { font-size: 10.5px; background: #eef4fb; color: #4a6f9e; border-radius: 5px; padding: 2px 6px; }
+
+.three-bar { display: flex; height: 26px; border-radius: 8px; overflow: hidden; margin: 8px 0 8px; }
+.three-seg { display: flex; align-items: center; justify-content: center; color: #fff; font-size: 11px; font-weight: 700; }
+.seg-1 { background: #86a9d4; }
+.seg-2 { background: #d9879c; }
+.seg-3 { background: #7fb9a2; }
+.prop-label { font-size: 12.5px; font-weight: 600; color: #4c5b70; }
+.prop-eval { margin: 0 0 12px; font-size: 12px; color: var(--muted); }
+.prop-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin-bottom: 12px; }
+.stat-box { background: #f7f9fc; border: 1px solid var(--border); border-radius: 10px; padding: 9px 12px; }
+.stat-label { font-size: 11px; color: var(--muted); }
+.stat-value { font-size: 15px; font-weight: 750; color: #34465d; }
+.proportion-tips { display: flex; flex-direction: column; gap: 7px; }
+.prop-tip { background: #f3f7fc; border-left: 3px solid var(--accent); border-radius: 0 8px 8px 0; padding: 8px 12px; font-size: 12.5px; color: #43566e; }
+
+.steps { display: flex; flex-direction: column; gap: 11px; }
+.step {
+  border: 1px solid var(--border); border-radius: 12px; padding: 13px 15px;
+  display: grid; grid-template-columns: 62px minmax(0, 1fr); gap: 13px; align-items: start;
+}
+.step-badge {
+  width: 56px; height: 56px; border-radius: 11px;
+  background: var(--primary-soft); color: var(--primary);
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  font-weight: 800; font-size: 15px; line-height: 1.2;
+}
+.step-badge small { font-size: 9px; font-weight: 600; opacity: 0.72; }
+.step-title { font-size: 14px; font-weight: 700; color: #2d3c50; margin: 0 0 3px; }
+.step-detail { font-size: 12px; color: #6d7b8d; margin: 0 0 7px; }
+.step-tips { margin: 0; padding-left: 17px; font-size: 12.5px; color: #45566d; }
+.step-tips li { margin-bottom: 4px; }
+
+.avoid-card { background: #fffafb; border-color: #f3dfe4; }
+.avoid-card h2 { color: #b84e66; }
+#avoidList, #warningList { margin: 0; padding-left: 18px; font-size: 12.5px; color: #8a4557; }
+#avoidList li, #warningList li { margin-bottom: 5px; }
+.quality-card { background: #fffdf6; border-color: #f0e5c8; }
+.quality-card h2 { color: #a0742c; }
+#warningList { color: #8a6a36; }
+
+/* 换一版风格：同一张脸的妆容原型切换 */
+.switch-card { background: linear-gradient(180deg, #ffffff 0%, #fffafc 100%); }
+.switch-note {
+  margin: 0 0 12px; font-size: 12.5px; color: #6b5a68;
+  background: var(--primary-soft); border-left: 3px solid var(--primary);
+  border-radius: 0 8px 8px 0; padding: 8px 12px;
+}
+.style-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(212px, 1fr)); gap: 10px; }
+.style-chip {
+  text-align: left; font: inherit; cursor: pointer;
+  background: #fff; border: 1px solid var(--border); border-radius: 12px;
+  padding: 11px 12px; display: flex; flex-direction: column; gap: 5px;
+  transition: border-color .18s, box-shadow .18s, transform .18s, background .18s;
+}
+.style-chip:hover { border-color: #e6a8b8; transform: translateY(-2px); box-shadow: var(--shadow); }
+.style-chip.active { border-color: var(--primary); background: #fff5f8; box-shadow: 0 3px 12px rgba(217, 99, 125, .16); }
+.sc-top { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.sc-dot { width: 12px; height: 12px; border-radius: 50%; flex: none; box-shadow: inset 0 0 0 1px rgba(0,0,0,.08); }
+.sc-name { font-size: 13px; font-weight: 700; color: #2d3c50; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sc-best { flex: none; font-size: 10px; font-weight: 700; color: #b84e66; background: #fde8ee; border-radius: 5px; padding: 1px 5px; }
+.sc-tagline { font-size: 11.5px; color: #6a788b; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 34px; }
+.sc-meta { font-size: 10.5px; color: #9aa7b8; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.sc-dist { font-variant-numeric: tabular-nums; color: #b08a94; }
+.switch-card.busy .style-grid { opacity: .55; pointer-events: none; }
+
+.report-actions { display: flex; gap: 10px; flex-wrap: wrap; justify-content: flex-end; padding: 4px 0 0; }
+.footer { text-align: center; color: #9aa7b8; font-size: 11.5px; padding: 10px 0 30px; }
+.footer a { color: #b3748c; text-decoration: none; border-bottom: 1px dashed #d9a9ba; }
+.footer a:hover { color: #c95370; }
+
+@media (max-width: 960px) {
+  .container { grid-template-columns: 1fr; padding: 0 16px; margin-top: 16px; }
+  .topbar-inner { padding: 12px 16px; }
+}
+/* ===================== 进入画面 ===================== */
+html.splash-active body { overflow: hidden; }
+html.no-splash .splash { display: none !important; }
+.splash {
+  position: fixed; inset: 0; z-index: 100; overflow: auto;
+  display: flex; align-items: center; justify-content: center;
+  background:
+    radial-gradient(1000px 680px at 78% 22%, #fde7ee 0%, rgba(253,231,238,0) 62%),
+    radial-gradient(900px 700px at 12% 88%, #e9f1fc 0%, rgba(233,241,252,0) 64%),
+    linear-gradient(135deg, #fffaf7 0%, #f9f6fb 52%, #f3f8fc 100%);
+  transition: opacity .58s ease, transform .58s ease, visibility .58s;
+}
+.splash.leaving { opacity: 0; transform: scale(1.05); pointer-events: none; }
+.sp-glow { position: absolute; border-radius: 50%; filter: blur(58px); pointer-events: none; }
+.sp-glow-a { width: 340px; height: 340px; background: rgba(240,160,185,.30); top: -90px; right: 12%; animation: spFloat 9s ease-in-out infinite; }
+.sp-glow-b { width: 300px; height: 300px; background: rgba(160,195,235,.28); bottom: -80px; left: 8%; animation: spFloat 11s ease-in-out infinite reverse; }
+.sp-glow-c { width: 190px; height: 190px; background: rgba(250,205,175,.30); top: 42%; left: 46%; animation: spFloat 13s ease-in-out infinite; }
+.sp-inner {
+  position: relative; width: 100%; max-width: 1200px; min-height: 100%;
+  padding: 26px 42px 20px; display: flex; flex-direction: column;
+}
+.sp-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; animation: spUp .7s ease both; }
+.sp-brand { display: flex; align-items: center; gap: 11px; }
+.sp-mark {
+  width: 44px; height: 44px; border-radius: 13px;
+  background: linear-gradient(135deg, #e37c94, #c95370); color: #fff;
+  font-size: 22px; font-weight: 700; display: flex; align-items: center; justify-content: center;
+  box-shadow: 0 8px 20px rgba(217,99,125,.28);
+}
+.sp-brand-text { font-size: 18px; font-weight: 700; color: #2d3b50; letter-spacing: .3px; }
+.sp-brand-text b { font-size: 12px; color: #a0aab9; font-weight: 500; margin-left: 3px; }
+.sp-badge {
+  display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: #3b8a66;
+  background: rgba(255,255,255,.72); border: 1px solid rgba(213,238,226,.9);
+  padding: 7px 14px; border-radius: 999px; backdrop-filter: blur(8px);
+}
+.sp-badge-dot { width: 7px; height: 7px; border-radius: 50%; background: #37a876; box-shadow: 0 0 0 3px rgba(55,168,118,.16); }
+.sp-main { flex: 1; display: grid; grid-template-columns: 1.04fr .96fr; gap: 44px; align-items: center; }
+.sp-copy { max-width: 560px; }
+.sp-eyebrow { display: inline-flex; align-items: center; gap: 9px; font-size: 12px; font-weight: 700; letter-spacing: 2px; color: #c2657f; animation: spUp .7s .08s ease both; }
+.sp-eyebrow span { width: 24px; height: 2px; border-radius: 2px; background: linear-gradient(90deg,#e37c94,#e6b0c0); }
+.sp-title {
+  font-size: clamp(36px, 4.4vw, 58px); line-height: 1.18; letter-spacing: -1.2px;
+  margin: 16px 0 18px; font-weight: 800; color: #2b394d; animation: spUp .7s .16s ease both;
+}
+.sp-title em {
+  font-style: normal; background: linear-gradient(100deg, #df6e8b, #c95370 55%, #b06a9c);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.sp-desc { font-size: 15px; line-height: 1.85; color: #6b7a8e; margin: 0 0 26px; animation: spUp .7s .24s ease both; }
+.sp-feats { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 32px; animation: spUp .7s .32s ease both; }
+.sp-feat {
+  display: flex; align-items: center; gap: 9px; padding: 10px 13px; border-radius: 12px;
+  background: rgba(255,255,255,.72); border: 1px solid rgba(255,255,255,.95);
+  box-shadow: 0 4px 16px rgba(60,80,120,.06); backdrop-filter: blur(8px);
+}
+.sp-feat-ico {
+  width: 28px; height: 28px; border-radius: 9px; flex: none; font-size: 14px;
+  display: flex; align-items: center; justify-content: center; color: #c95370;
+  background: linear-gradient(135deg,#fdeef2,#f6e6ef);
+}
+.sp-feat strong { display: block; font-size: 12.5px; color: #33445b; line-height: 1.3; }
+.sp-feat small { font-size: 10.5px; color: #97a3b3; }
+.sp-enter {
+  display: inline-flex; align-items: center; gap: 12px; border: 0; cursor: pointer;
+  background: linear-gradient(135deg, #e37c94, #c95370); color: #fff;
+  font: inherit; font-size: 16px; font-weight: 700; letter-spacing: .5px;
+  padding: 15px 30px; border-radius: 999px;
+  box-shadow: 0 12px 30px rgba(201,83,112,.32);
+  transition: transform .2s ease, box-shadow .2s ease;
+  animation: spUp .7s .4s ease both;
+}
+.sp-enter:hover { transform: translateY(-3px); box-shadow: 0 18px 36px rgba(201,83,112,.40); }
+.sp-enter svg { transition: transform .2s ease; }
+.sp-enter:hover svg { transform: translateX(4px); }
+.sp-hint { font-size: 11.5px; color: #9aa7b8; margin-top: 14px; animation: spUp .7s .48s ease both; }
+.sp-art { position: relative; height: 470px; display: flex; flex-direction: column; align-items: center; justify-content: center; animation: spUp .8s .3s ease both; }
+.sp-face { width: 100%; max-width: 400px; filter: drop-shadow(0 12px 30px rgba(150,110,135,.14)); }
+.sp-draw { stroke-dasharray: 1000; stroke-dashoffset: 1000; animation: spDraw 2.4s .35s ease forwards; }
+.sp-lines .sp-draw:nth-child(2) { animation-delay: .7s; }
+.sp-lines .sp-draw:nth-child(3) { animation-delay: .9s; }
+.sp-lines .sp-draw:nth-child(4) { animation-delay: 1.05s; }
+.sp-lines .sp-draw:nth-child(5) { animation-delay: 1.2s; }
+.sp-lines .sp-draw:nth-child(6) { animation-delay: 1.35s; }
+.sp-lines .sp-draw:nth-child(7) { animation-delay: 1.5s; }
+.sp-points circle { animation: spPulse 3s ease-in-out infinite; transform-origin: center; }
+.sp-points circle:nth-child(2n) { animation-delay: .6s; }
+.sp-points circle:nth-child(3n) { animation-delay: 1.2s; }
+.sp-swatch-row { display: flex; align-items: center; gap: 7px; margin-top: -6px; flex-wrap: wrap; justify-content: center; }
+.sp-swatch-row > span:not(.sp-swatch-label) {
+  width: 15px; height: 15px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(0,0,0,.06), 0 3px 8px rgba(80,60,80,.10);
+}
+.sp-swatch-label { font-size: 11px; color: #9aa7b8; margin-left: 7px; }
+.sp-float {
+  position: absolute; display: flex; flex-direction: column; gap: 2px;
+  background: rgba(255,255,255,.82); border: 1px solid rgba(255,255,255,.95);
+  border-radius: 12px; padding: 10px 14px; backdrop-filter: blur(10px);
+  box-shadow: 0 10px 30px rgba(70,80,120,.12);
+  font-size: 12.5px; font-weight: 700; color: #3a4a60;
+}
+.sp-float small { font-size: 10.5px; font-weight: 500; color: #9aa7b8; }
+.sp-float-a { top: 12%; left: -2%; animation: spFloat 7s ease-in-out infinite; }
+.sp-float-b { bottom: 16%; right: -2%; animation: spFloat 8.5s ease-in-out infinite reverse; }
+.sp-float-dot { position: absolute; left: 6px; top: 50%; width: 5px; height: 5px; border-radius: 50%; background: #d9637d; }
+.sp-float-a { padding-left: 20px; }
+.sp-foot { text-align: center; font-size: 11.5px; color: #9aa7b8; animation: spUp .7s .55s ease both; }
+.sp-foot a { color: #b3748c; text-decoration: none; border-bottom: 1px dashed #d9a9ba; }
+.sp-foot a:hover { color: #c95370; }
+@keyframes spUp { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
+@keyframes spDraw { to { stroke-dashoffset: 0; } }
+@keyframes spFloat { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-16px); } }
+@keyframes spPulse { 0%,100% { opacity: .45; } 50% { opacity: 1; } }
+@media (max-width: 960px) {
+  .sp-inner { padding: 20px 22px; }
+  .sp-main { grid-template-columns: 1fr; gap: 4px; padding: 18px 0 24px; }
+  .sp-art { height: 250px; }
+  .sp-face { max-width: 205px; }
+  .sp-swatch-row { margin-top: 0; }
+  .sp-float-a { left: 6%; top: 2%; } .sp-float-b { right: 6%; bottom: 2%; }
+  .sp-title { font-size: 38px; margin: 10px 0 12px; }
+  .sp-desc { font-size: 13.5px; margin-bottom: 16px; }
+  .sp-feats { margin-bottom: 20px; }
+}
+@media (max-width: 640px) {
+  .sp-art { display: none; }
+  .sp-badge { font-size: 11px; }
+  .sp-feat { padding: 8px 10px; }
+}
+@media print {
+  .splash { display: none !important; }
+  .topbar, .left-col, .report-actions, .footer { display: none !important; }
+  .container { display: block; margin: 0; padding: 0; max-width: none; }
+  .card { break-inside: avoid; box-shadow: none; margin-bottom: 12px; }
+  body { background: #fff; }
+}
+</style>
+  <script>
+    /* 进入画面：本次会话已看过则直接进主界面，避免首屏闪烁 */
+    try {
+      if (sessionStorage.getItem("fs_entered") !== "1") document.documentElement.className += " splash-active";
+      else document.documentElement.className += " no-splash";
+    } catch (e) { document.documentElement.className += " splash-active"; }
+  </script>
+</head>
+<body>
+  <!-- 进入画面：点「进入 Studio」后淡出，软件功能不变 -->
+  <div id="splash" class="splash">
+    <div class="sp-glow sp-glow-a"></div>
+    <div class="sp-glow sp-glow-b"></div>
+    <div class="sp-glow sp-glow-c"></div>
+    <div class="sp-inner">
+      <div class="sp-top">
+        <div class="sp-brand">
+          <span class="sp-mark">妆</span>
+          <span class="sp-brand-text">妆研 <b>Face Studio</b></span>
+        </div>
+        <span class="sp-badge"><span class="sp-badge-dot"></span>本机运行 · 照片不上传云端</span>
+      </div>
+
+      <div class="sp-main">
+        <div class="sp-copy">
+          <div class="sp-eyebrow"><span></span>AI 面部分析 × 虚拟试妆</div>
+          <h2 class="sp-title">看见<em>更适合你</em>的妆</h2>
+          <p class="sp-desc">一张素颜照，478 个关键点读懂你的脸型与五官；从 12 套妆容原型中匹配专属方案，并直接画在照片上，看见真实的上妆变化。</p>
+          <div class="sp-feats">
+            <div class="sp-feat"><span class="sp-feat-ico">◈</span><div><strong>478 关键点</strong><small>客观五官画像</small></div></div>
+            <div class="sp-feat"><span class="sp-feat-ico">◉</span><div><strong>12 套原型</strong><small>逐人匹配不撞妆</small></div></div>
+            <div class="sp-feat"><span class="sp-feat-ico">✧</span><div><strong>真实上妆</strong><small>素颜 / 妆后对比</small></div></div>
+          </div>
+          <button type="button" class="sp-enter" id="splashEnter">
+            进入 Studio
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h13M13 6l6 6-6 6"/></svg>
+          </button>
+          <div class="sp-hint">按 Enter 也可进入 · 无需注册，照片只留在本机</div>
+        </div>
+
+        <div class="sp-art">
+          <svg class="sp-face" viewBox="0 0 420 480" fill="none" aria-hidden="true">
+            <defs>
+              <linearGradient id="spLine" x1="60" y1="40" x2="360" y2="440" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#e9a6b8"/><stop offset="1" stop-color="#a9bfe0"/>
+              </linearGradient>
+              <radialGradient id="spBlush"><stop stop-color="#f4a9a4" stop-opacity=".85"/><stop offset="1" stop-color="#f4a9a4" stop-opacity="0"/></radialGradient>
+              <radialGradient id="spEye"><stop stop-color="#e7bb9c" stop-opacity=".8"/><stop offset="1" stop-color="#e7bb9c" stop-opacity="0"/></radialGradient>
+            </defs>
+            <ellipse cx="155" cy="255" rx="52" ry="34" fill="url(#spBlush)"/>
+            <ellipse cx="265" cy="255" rx="52" ry="34" fill="url(#spBlush)"/>
+            <ellipse cx="155" cy="190" rx="42" ry="22" fill="url(#spEye)"/>
+            <ellipse cx="265" cy="190" rx="42" ry="22" fill="url(#spEye)"/>
+            <ellipse cx="210" cy="322" rx="30" ry="16" fill="#d88483" opacity=".28"/>
+            <g class="sp-lines" stroke="url(#spLine)" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <path class="sp-draw" d="M210 62c68 0 118 46 124 126 6 78-34 168-124 212-90-44-130-134-124-212C92 108 142 62 210 62Z"/>
+              <path class="sp-draw" d="M126 168c16-12 36-14 54-6M240 162c18-8 38-6 54 6"/>
+              <path class="sp-draw" d="M124 196c16-16 38-16 56 0-16 14-38 14-56 0ZM240 196c18-16 40-16 56 0-18 14-40 14-56 0Z"/>
+              <path class="sp-draw" d="M210 200v78c0 10-8 16-16 20"/>
+              <path class="sp-draw" d="M180 318c18-10 42-10 60 0-16 18-44 18-60 0Z"/>
+              <path class="sp-draw" d="M92 236c8 66 44 124 118 164M328 236c-8 66-44 124-118 164" opacity=".45"/>
+            </g>
+            <g class="sp-points" fill="#d9637d">
+              <circle cx="210" cy="62" r="3.4"/><circle cx="92" cy="188" r="3.4"/><circle cx="334" cy="188" r="3.4"/>
+              <circle cx="210" cy="400" r="3.4"/><circle cx="152" cy="196" r="3"/><circle cx="268" cy="196" r="3"/>
+              <circle cx="180" cy="162" r="2.6"/><circle cx="240" cy="162" r="2.6"/>
+              <circle cx="210" cy="278" r="3"/><circle cx="180" cy="318" r="2.6"/><circle cx="240" cy="318" r="2.6"/>
+              <circle cx="155" cy="255" r="2.4" opacity=".65"/><circle cx="265" cy="255" r="2.4" opacity=".65"/>
+            </g>
+            <g stroke="#c9a6c4" stroke-width=".8" opacity=".4">
+              <path d="M92 188h242M210 62v338M152 196l56 82 56-82"/>
+            </g>
+          </svg>
+          <div class="sp-swatch-row">
+            <span style="background:#FCF2EC"></span><span style="background:#F1D8CC"></span>
+            <span style="background:#F3AFA9"></span><span style="background:#D88483"></span>
+            <span style="background:#A83332"></span><span style="background:#9C4566"></span>
+            <span class="sp-swatch-label">12 套色板 · 随脸切换</span>
+          </div>
+          <div class="sp-float sp-float-a"><span class="sp-float-dot"></span>韩系奶油甜颜妆<small>匹配距 0.0015</small></div>
+          <div class="sp-float sp-float-b">478 点<small>面部关键点已定位</small></div>
+        </div>
+      </div>
+
+      <div class="sp-foot">妆研 Face Studio · 基于 MediaPipe FaceLandmarker 478 点几何分析</div>
+    </div>
+  </div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-mark">妆</div>
         <div>
-          <div class="eyebrow"><span></span> YOUR PERSONAL VIRTUAL MAKEUP STUDIO</div>
-          <h1>把喜欢的妆，<em>试在自己脸上。</em></h1>
-          <p>上传一张正脸照片，看看不同妆容上脸的样子。选中的妆容会直接叠加在你的照片上。</p>
+          <h1>妆研 <span>Face Studio</span></h1>
+          <p>素颜面部特征分析 · 专属妆容方案推荐</p>
         </div>
-        <div class="intro-note"><span class="spark">✳</span><span>一张正脸照<br />发现你的风格</span></div>
-      </section>
+      </div>
+      <div class="privacy-pill">
+        <span class="dot"></span> 照片仅在本机分析，不上传云端
+      </div>
+    </div>
+  </header>
 
-      <section class="workbench" aria-label="人脸试妆工作台">
-        <div class="preview-panel">
-          <div class="preview-toolbar">
-            <div class="preview-title"><span class="toolbar-icon">✳</span><div><strong>实时试妆镜</strong><small>MAKEUP PREVIEW</small></div></div>
-            <div class="preview-actions">
-              <button class="text-button" id="compare-button" type="button" disabled aria-pressed="false"><span>◐</span> 对比原图</button>
-              <button class="text-button" id="replace-button" type="button" hidden>换一张</button>
-              <button class="icon-button" id="remove-button" type="button" hidden aria-label="移除照片">×</button>
-            </div>
-          </div>
-          <div class="preview-stage" id="drop-zone">
-            <canvas id="makeup-canvas" aria-label="妆容实时预览"></canvas>
-            <div class="empty-state" id="empty-state">
-              <div class="empty-portrait" aria-hidden="true">
-                <svg viewBox="0 0 180 220" role="presentation">
-                  <ellipse cx="90" cy="197" rx="66" ry="33" fill="#e7d2c8"/>
-                  <path d="M37 213c4-39 25-53 53-53s49 14 53 53" fill="#9c7e75"/>
-                  <path d="M49 85c0-44 20-66 44-66 30 0 45 26 40 77l-8 39c-7 25-21 39-38 39s-35-16-41-42z" fill="#eac4ad"/>
-                  <path d="M48 91C33 38 62 12 96 13c37 1 54 28 44 82l-12-33-10-22c-16 13-38 18-61 16z" fill="#55433f"/>
-                  <path d="M69 94q9-8 19 0M101 94q9-8 19 0" fill="none" stroke="#75534d" stroke-width="3" stroke-linecap="round"/>
-                  <path d="M69 108q9 7 18 0M102 108q9 7 18 0" fill="none" stroke="#72524c" stroke-width="2.5" stroke-linecap="round"/>
-                  <path d="M95 108l-3 22 8 2" fill="none" stroke="#c58e7a" stroke-width="2" stroke-linecap="round"/>
-                  <ellipse cx="72" cy="132" rx="12" ry="6" fill="#d78a89" opacity=".3"/><ellipse cx="117" cy="132" rx="12" ry="6" fill="#d78a89" opacity=".3"/>
-                  <path d="M84 149q7-5 14 0-7 8-14 0" fill="#ad6668"/>
-                </svg>
-              </div>
-              <span class="empty-kicker">YOUR PHOTO, YOUR LOOK</span>
-              <h2>先放一張正臉照片</h2>
-              <p>光線明亮、正面看鏡頭，效果會更自然。</p>
-              <label class="upload-button" for="photo-input"><span>＋</span> 上传我的照片</label>
-              <input id="photo-input" type="file" accept="image/*" />
-              <span class="upload-limit">支持 JPG、PNG、WEBP · 仅在本机处理</span>
-            </div>
-            <div class="loading-state" id="loading-state" hidden aria-live="polite"><span class="loader"></span><strong>正在识别人脸</strong><span>照片只在本机分析，请稍候</span></div>
-            <div class="stage-status" id="stage-status" hidden role="status" aria-live="polite"><span class="live-dot"></span><span id="status-text">已识别人脸</span></div>
-          </div>
-          <div class="preview-footer">
-            <span class="privacy-lock">⌑ <span>照片仅在当前浏览器本地处理</span></span>
-            <span class="preview-hint" id="preview-hint">上传后自动识别人脸关键点</span>
-          </div>
-          <div class="detail-controls" id="detail-controls" hidden>
-            <section class="detail-control-group" aria-labelledby="eyeliner-adjust-title">
-              <div class="manual-heading"><strong id="eyeliner-adjust-title">眼线位置</strong><span>单独微调，不影响口红</span></div>
-              <label>左右位置<input type="range" id="eyeliner-x" min="-15" max="15" value="0" /></label>
-              <label>上下位置<input type="range" id="eyeliner-y" min="-15" max="15" value="0" /></label>
-            </section>
-            <section class="detail-control-group" aria-labelledby="lip-adjust-title">
-              <div class="manual-heading"><strong id="lip-adjust-title">口红位置</strong><span>单独微调，不影响眼线</span></div>
-              <label>左右位置<input type="range" id="lip-x" min="-15" max="15" value="0" /></label>
-              <label>上下位置<input type="range" id="lip-y" min="-15" max="15" value="0" /></label>
-            </section>
-          </div>
+  <main class="container">
+    <aside class="left-col">
+      <section class="card upload-card">
+        <div class="card-head">
+          <h2>上传素颜照片</h2>
+          <span class="hint">正面 · 光线均匀 · 无遮挡</span>
         </div>
 
-        <aside class="looks-panel">
-          <div class="looks-heading">
-            <div class="eyebrow"><span></span> THE LOOKBOOK</div>
-            <div class="looks-title-row"><h2>为你挑的妆</h2><span class="look-count" id="look-count">01 — 04</span></div>
-            <p id="recommendation-copy">根据脸部比例，为你推荐不同风格。点选妆容即可上脸预览。</p>
+        <div class="browser-tip">
+          若「选择照片」点击无反应，请
+          <a href="http://127.0.0.1:5000" target="_blank" rel="noopener">在独立浏览器窗口打开</a>
+          （预览面板可能限制文件选择）。
+        </div>
+
+        <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="上传照片">
+          <input id="fileInput" class="hidden-input" type="file" accept="image/jpeg,image/png,image/webp,image/bmp">
+          <input id="cameraInput" class="hidden-input" type="file" accept="image/*" capture="user">
+          <div class="dz-icon">
+            <svg viewBox="0 0 48 48" width="46" height="46" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="6" y="10" width="36" height="28" rx="5"/>
+              <circle cx="17" cy="20" r="3.5"/>
+              <path d="M8 34l10-9 7 6 6-5 9 8"/>
+            </svg>
           </div>
-          <div class="look-list" id="look-list"></div>
-          <div class="feature-card">
-            <span class="feature-symbol">✦</span>
-            <div><small>FACE SHAPE NOTES</small><strong id="feature-title">等你上传照片</strong><p id="feature-copy">识别脸部轮廓后，会为你整理适合尝试的妆容方向。</p></div>
+          <p class="dz-title">点击选择 / 拖拽照片到这里</p>
+          <p class="dz-sub">也可以 Ctrl + V 粘贴图片 · JPG / PNG / WEBP</p>
+          <div class="dz-actions">
+            <button type="button" class="btn btn-primary" id="btnPick">选择照片</button>
+            <button type="button" class="btn btn-outline" id="btnPaste">粘贴图片</button>
+            <button type="button" class="btn btn-outline" id="btnCamera">拍照上传</button>
           </div>
-          <p class="model-note">AI 人脸关键点在本机识别 · 妆效为示意叠加</p>
-        </aside>
+        </div>
+        <div id="errorBox" class="error-box" hidden></div>
+        <div id="loading" class="loading" hidden>
+          <div class="spinner"></div>
+          <div>
+            <strong>正在分析面部特征…</strong>
+            <p>提取 478 个面部关键点并计算五官比例</p>
+          </div>
+        </div>
       </section>
 
-      <section class="bottom-note" id="privacy">
-        <span class="bottom-mark">妆</span>
-        <div><strong>你的照片，只属于你。</strong><p>人脸关键点分析和妆容预览均在浏览器本地运行；本页面不会上传或保存你的照片。妆效是视觉试妆参考，不代表专业化妆或肤色诊断。</p></div>
-        <span class="privacy-badge">⌑ &nbsp;LOCAL ONLY</span>
+      <section class="card preview-card" id="previewCard" hidden>
+        <div class="card-head">
+          <h2>特征点标注图</h2>
+          <a id="downloadAnnotated" class="link-btn" download="face-landmarks.jpg">下载图片</a>
+        </div>
+        <img id="annotatedImg" alt="面部关键点标注结果">
+        <p class="caption">蓝线为轮廓与五官定位，绿色虚线为三庭分界，橙点为鼻部关键点</p>
       </section>
-    </main>
-    <footer><span>妆研室 <i>·</i> 为每一种美而做</span><span>MAKEUP, YOUR WAY.</span></footer>
-  </body>
+
+      <section class="card tips-card">
+        <h3>怎样测得更准？</h3>
+        <ul>
+          <li>尽量使用<strong>正脸、平视镜头</strong>的素颜或淡妆照片</li>
+          <li>光线均匀正面打光，避免侧光、逆光和浓重阴影</li>
+          <li>摘掉口罩、墨镜、刘海遮挡，露出眉毛与发际线</li>
+          <li>关闭美颜滤镜和大眼/瘦脸特效</li>
+        </ul>
+        <p class="disclaimer">说明：本工具基于面部几何比例规则分析，鼻梁高度、肿眼泡、肤色冷暖等维度无法仅凭正面 2D 照片精确判定，结果仅供化妆参考。</p>
+      </section>
+    </aside>
+
+    <section class="right-col" id="report" hidden>
+      <div class="summary-banner" id="summaryBanner"></div>
+
+      <section class="card tryon-card" id="tryonCard" hidden>
+        <div class="card-head">
+          <h2>专属妆容 · 上妆效果图</h2>
+          <a id="downloadMakeup" class="link-btn" download="上妆效果图.jpg">下载上妆照</a>
+        </div>
+        <div class="compare" id="compareBox">
+          <img id="beforeImg" class="compare-img" alt="素颜原图">
+          <div class="compare-overlay" id="compareOverlay">
+            <img id="afterImg" class="compare-img" alt="上妆效果图">
+          </div>
+          <div class="compare-line" id="compareLine"><span class="compare-handle"></span></div>
+          <span class="compare-tag tag-before">素颜</span>
+          <span class="compare-tag tag-after">上妆后</span>
+          <input id="compareRange" class="compare-range" type="range" min="0" max="100" value="50" aria-label="拖动对比上妆前后">
+        </div>
+        <p class="caption">按你的 478 个面部关键点精准定位，叠加推荐妆容；左右拖动下方滑块对比素颜与上妆效果。</p>
+        <div class="strength-row">
+          <span class="strength-label">妆效浓淡</span>
+          <input id="strengthRange" type="range" min="0" max="120" value="110" aria-label="调节妆效浓淡">
+          <span class="strength-value" id="strengthValue">精致妆</span>
+        </div>
+        <div class="eye-brow-note" id="eyeBrowNote" hidden></div>
+        <div class="mole-note" id="moleNote" hidden></div>
+      </section>
+
+      <section class="card switch-card" id="switchCard" hidden>
+        <div class="card-head">
+          <h2>再出一版不同风格</h2>
+          <span class="tag tag-soft" id="switchCount"></span>
+        </div>
+        <p class="switch-note" id="switchNote"></p>
+        <div class="style-grid" id="styleGrid"></div>
+        <p class="caption">同一张脸切换妆容配方：客观五官测量与必要修饰不变，只换配色、浓淡、眉眼线条与上妆手法。</p>
+      </section>
+
+      <section class="card profile-card" id="profileCard" hidden>
+        <div class="card-head"><h2>你的五官画像与定制妆容逻辑</h2><span class="tag tag-soft" id="profileTag"></span></div>
+        <p class="profile-note" id="profileNote"></p>
+        <div class="profile-decision" id="profileDecision" hidden>
+          <div class="pd-arch"><span class="pd-label">匹配到的妆容原型</span><strong id="profileArch"></strong></div>
+          <p class="pd-why" id="profileWhy"></p>
+          <div class="pd-focus"><span class="pd-label">本张脸的妆容重心</span><span id="profileFocus"></span></div>
+          <div class="pd-ranking"><span class="pd-label">原型库比对</span><span id="profileRanking"></span></div>
+        </div>
+        <div class="profile-traits" id="profileTraits"></div>
+      </section>
+
+      <section class="card">
+        <div class="card-head"><h2>为你匹配的妆容风格</h2><span class="tag tag-soft" id="difficultyTag"></span></div>
+        <div class="style-hero">
+          <h3 id="styleName"></h3>
+          <p id="styleTagline" class="muted"></p>
+          <div class="chips" id="styleKeywords"></div>
+          <p class="occasion">适合场合：<strong id="styleOccasion"></strong></p>
+        </div>
+        <div class="subhead">推荐色板 <span id="paletteName" class="muted"></span></div>
+        <div class="palette" id="palette"></div>
+      </section>
+
+      <section class="card">
+        <div class="card-head"><h2>面部特征识别</h2><span class="hint">共 5 个维度</span></div>
+        <div class="feature-grid" id="featureGrid"></div>
+      </section>
+
+      <section class="card">
+        <div class="card-head"><h2>三庭五眼与五官位置</h2></div>
+        <div class="prop-row">
+          <div class="prop-label">三庭比例（上 / 中 / 下）</div>
+          <div class="three-bar" id="threeBar"></div>
+          <p id="threeEval" class="prop-eval"></p>
+        </div>
+        <div class="prop-stats" id="propStats"></div>
+        <div class="proportion-tips" id="proportionTips"></div>
+      </section>
+
+      <section class="card">
+        <div class="card-head"><h2>分步妆容方案</h2><span class="hint">按顺序上妆</span></div>
+        <div class="steps" id="steps"></div>
+      </section>
+
+      <section class="card avoid-card">
+        <div class="card-head"><h2>避雷清单</h2></div>
+        <ul id="avoidList"></ul>
+      </section>
+
+      <section class="card quality-card" id="qualityCard" hidden>
+        <div class="card-head"><h2>分析质量提示</h2></div>
+        <ul id="warningList"></ul>
+      </section>
+
+      <div class="report-actions">
+        <button type="button" class="btn btn-outline" id="btnExport">下载完整报告 (JSON)</button>
+        <button type="button" class="btn btn-outline" id="btnPrint">打印 / 存为 PDF</button>
+        <button type="button" class="btn btn-primary" id="btnReset">重新上传</button>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">妆研 Face Studio · 基于 MediaPipe FaceLandmarker 478 点几何分析　·　<a href="#" id="splashReplay">重播进入画面</a></footer>
+  <script>
+(function () {
+  "use strict";
+
+  const $ = (id) => document.getElementById(id);
+  const dropzone = $("dropzone");
+  const fileInput = $("fileInput");
+  const cameraInput = $("cameraInput");
+  const errorBox = $("errorBox");
+  const loading = $("loading");
+  const strengthRange = $("strengthRange");
+  let strengthTimer = null;
+
+  const report = $("report");
+  const previewCard = $("previewCard");
+  const tryonCard = $("tryonCard");
+  const compareRange = $("compareRange");
+  const compareOverlay = $("compareOverlay");
+  const compareLine = $("compareLine");
+
+  let currentData = null;
+  let lastDataUrl = null;
+  let currentStrength = 1.1;
+  let styleBusy = false;
+
+  function syncCompare() {
+    const v = Number(compareRange.value);
+    compareOverlay.style.clipPath = "inset(0 0 0 " + v + "%)";
+    compareLine.style.left = v + "%";
+  }
+  compareRange.addEventListener("input", syncCompare);
+
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    }[c]));
+  }
+  function showError(msg) { errorBox.textContent = msg; errorBox.hidden = false; }
+  function clearError() { errorBox.hidden = true; errorBox.textContent = ""; }
+  function setLoading(on) { loading.hidden = !on; }
+
+  function fileToDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error("读取图片失败"));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function sendDataUrl(dataUrl) {
+    currentStrength = 1.1;
+    setLoading(true);
+    report.hidden = true;
+    previewCard.hidden = true;
+    tryonCard.hidden = true;
+    try {
+      const resp = await fetch("/api/analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ image: dataUrl, strength: currentStrength })
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data.ok) {
+        showError(data.error || "分析失败，请换一张照片重试。");
+        return;
+      }
+      currentData = data;
+      lastDataUrl = dataUrl;
+      render(data);
+    } catch (err) {
+      showError("无法连接到分析服务，请确认后端已启动（python app.py）。错误信息：" + err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleImageFile(file) {
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      showError("请选择图片文件（JPG / PNG / WEBP / BMP）。");
+      return;
+    }
+    if (file.size > 18 * 1024 * 1024) {
+      showError("图片超过 18MB，请压缩后再上传。");
+      return;
+    }
+    clearError();
+    try {
+      const dataUrl = await fileToDataUrl(file);
+      await sendDataUrl(dataUrl);
+    } catch (e) {
+      showError(e.message || "读取图片失败");
+    }
+  }
+
+  async function pasteFromClipboard() {
+    clearError();
+    if (!navigator.clipboard || !navigator.clipboard.read) {
+      showError("当前环境不支持一键读取剪贴板，请按 Ctrl + V 粘贴，或点「选择照片」上传。");
+      return;
+    }
+    try {
+      const items = await navigator.clipboard.read();
+      for (const item of items) {
+        const type = item.types.find((t) => t.startsWith("image/"));
+        if (type) {
+          const blob = await item.getType(type);
+          await handleImageFile(blob);
+          return;
+        }
+      }
+      showError("剪贴板里没有图片。请先复制一张照片，再点此按钮，或按 Ctrl + V 粘贴。");
+    } catch (err) {
+      showError("无法读取剪贴板（可能是权限限制）。请按 Ctrl + V 粘贴，或在独立浏览器打开后点「选择照片」。");
+    }
+  }
+
+  function render(data, keepView) {
+    const makeup = data.makeup;
+    const style = makeup.style;
+    renderStyles(data);
+
+    $("summaryBanner").textContent = makeup.summary;
+    $("styleName").textContent = style.name;
+    $("styleTagline").textContent = style.tagline;
+    $("styleOccasion").textContent = style.occasion;
+    $("difficultyTag").textContent = "上手难度 · " + style.difficulty;
+    $("styleKeywords").innerHTML = style.keywords.map((k) => '<span class="chip">' + esc(k) + "</span>").join("");
+    $("paletteName").textContent = "（" + esc(style.palette_name) + "，点击色块可复制色值）";
+
+    $("palette").innerHTML = makeup.palette.map((c) =>
+      '<div class="swatch" data-hex="' + esc(c.hex) + '" title="点击复制 ' + esc(c.hex) + '">' +
+        '<div class="swatch-color" style="background:' + esc(c.hex) + '"></div>' +
+        '<div class="swatch-info">' +
+          '<div class="swatch-name">' + esc(c.name) + "</div>" +
+          '<div class="swatch-use">' + esc(c.use) + "</div>" +
+          '<div class="swatch-hex">' + esc(c.hex) + "</div>" +
+        "</div></div>"
+    ).join("");
+
+    // 客观五官画像与定制妆容逻辑：把「分析了什么、为什么这么化」直接展示给用户
+    const pf = makeup.face_profile;
+    if (pf && pf.traits && pf.traits.length) {
+      $("profileTag").textContent = pf.archetype_name ? "原型库逐一比对命中" : "五官客观测量";
+      $("profileNote").textContent = pf.note;
+      $("profileTraits").innerHTML = pf.traits.map((t) =>
+        '<div class="profile-trait">' +
+          '<span class="pt-name">' + esc(t.name) + '</span>' +
+          '<span class="pt-finding">' + esc(t.finding) + '</span>' +
+          '<div class="pt-row"><span class="pt-label">影响</span>' + esc(t.impact) + '</div>' +
+          '<div class="pt-row"><span class="pt-label">对策</span>' + esc(t.fix) + '</div>' +
+        '</div>'
+      ).join("");
+      const dec = $("profileDecision");
+      if (pf.archetype_name) {
+        $("profileArch").textContent = pf.archetype_name;
+        $("profileWhy").textContent = pf.why || "";
+        $("profileFocus").textContent = (pf.focus || []).join("  ›  ");
+        $("profileRanking").textContent = (pf.ranking || []).slice(0, 3).map((r, i) =>
+          (i === 0 ? "✓ " : "· ") + r.name + "（匹配距 " + r.distance + "）").join("   ");
+        dec.hidden = false;
+      } else {
+        dec.hidden = true;
+      }
+      $("profileCard").hidden = false;
+    } else {
+      $("profileCard").hidden = true;
+    }
+
+    const dims = [
+      ["脸型", data.face_shape],
+      ["眼型", data.features.eye],
+      ["鼻型", data.features.nose],
+      ["嘴型", data.features.mouth],
+      ["眉形", data.features.brow],
+    ];
+    $("featureGrid").innerHTML = dims.map(([kind, f]) => {
+      const pct = Math.round((f.confidence || 0) * 100);
+      const tags = (f.tags || []).map((t) => '<span class="ftag">' + esc(t) + "</span>").join("");
+      return '<div class="feature-card">' +
+        '<div class="feature-kind">' + esc(kind) + "</div>" +
+        '<div class="feature-name">' + esc(f.name) + "</div>" +
+        '<div class="conf-row"><div class="conf-bar"><div class="conf-fill" style="width:' + pct + '%"></div></div>' +
+          '<span class="conf-num">判定置信度 ' + pct + "%</span></div>" +
+        '<p class="feature-evidence">' + esc(f.evidence) + "</p>" +
+        (tags ? '<div class="feature-tags">' + tags + "</div>" : "") +
+      "</div>";
+    }).join("");
+
+    const p = data.proportions;
+    const thirds = p.three_courts_pct;
+    $("threeBar").innerHTML = [0, 1, 2].map((i) =>
+      '<div class="three-seg seg-' + (i + 1) + '" style="width:' + thirds[i] + '%">' +
+        ["上庭", "中庭", "下庭"][i] + " " + thirds[i] + "%</div>"
+    ).join("");
+    $("threeEval").textContent = p.three_courts_eval;
+    const stats = [
+      ["五眼指数（约 5 为标准）", p.five_eye_units + " · " + p.five_eye_eval],
+      ["内眼角间距 / 单眼宽", p.eye_distance_ratio],
+      ["眉眼间距 / 眼裂高", p.brow_eye_gap_ratio],
+      ["下唇 / 上唇厚度比", p.upper_to_lower_lip],
+    ];
+    $("propStats").innerHTML = stats.map(([k, v]) =>
+      '<div class="stat-box"><div class="stat-label">' + esc(k) + '</div><div class="stat-value">' + esc(v) + "</div></div>"
+    ).join("");
+    $("proportionTips").innerHTML = makeup.proportion_tips.map((t) =>
+      '<div class="prop-tip">' + esc(t) + "</div>"
+    ).join("");
+
+    $("steps").innerHTML = makeup.steps.map((s, i) => {
+      const tips = (s.tips || []).length
+        ? '<ul class="step-tips">' + s.tips.map((t) => "<li>" + esc(t) + "</li>").join("") + "</ul>"
+        : "";
+      return '<div class="step">' +
+        '<div class="step-badge">' + (i + 1) + "<small>" + esc(s.part) + "</small></div>" +
+        "<div>" +
+          '<p class="step-title">' + esc(s.title) + "</p>" +
+          '<p class="step-detail">' + esc(s.detail) + "</p>" + tips +
+        "</div></div>";
+    }).join("");
+
+    $("avoidList").innerHTML = makeup.avoid.map((a) => "<li>" + esc(a) + "</li>").join("");
+
+    const warnings = (data.quality && data.quality.warnings) || [];
+    $("qualityCard").hidden = warnings.length === 0;
+    $("warningList").innerHTML = warnings.map((w) => "<li>" + esc(w) + "</li>").join("");
+
+    $("annotatedImg").src = data.annotated_image;
+    $("downloadAnnotated").href = data.annotated_image;
+    previewCard.hidden = false;
+
+    if (data.makeup_preview) {
+      $("beforeImg").src = lastDataUrl || data.annotated_image;
+      $("afterImg").src = data.makeup_preview;
+      $("downloadMakeup").href = data.makeup_preview;
+      compareRange.value = "50";
+      syncCompare();
+      strengthRange.value = String(Math.round(currentStrength * 100));
+      const sv = Number(strengthRange.value);
+      $("strengthValue").textContent = sv === 0 ? "素颜" : (sv < 45 ? "淡妆" : (sv < 85 ? "自然妆" : (sv <= 110 ? "精致妆" : "浓妆")));
+      const eb = makeup.eye_brow;
+      if (eb && eb.items && eb.items.length) {
+        let ebHtml = "<strong>眼妆细节与眉形建议</strong>";
+        if (eb.note) ebHtml += "<div class=\"eb-summary\">" + esc(eb.note) + "</div>";
+        ebHtml += "<ul class=\"eb-list\">";
+        for (const it of eb.items) {
+          ebHtml += "<li><span class=\"eb-part\">" + esc(it.part) + "</span>" +
+            "<span class=\"eb-need\">" + esc(it.need) + "</span> · " + esc(it.reason) +
+            "<br><span class=\"eb-how\">画法：" + esc(it.how) + "</span></li>";
+        }
+        ebHtml += "</ul>";
+        $("eyeBrowNote").innerHTML = ebHtml;
+        $("eyeBrowNote").hidden = false;
+      } else {
+        $("eyeBrowNote").hidden = true;
+      }
+
+      const moles = makeup.moles;
+      if (moles && (moles.note || (moles.items && moles.items.length))) {
+        let moleHtml = "<strong>氛围痣修饰 · 位置与依据</strong>";
+        if (moles.note) moleHtml += "<div class=\"mole-summary\">" + esc(moles.note) + "</div>";
+        if (moles.items && moles.items.length) {
+          moleHtml += "<ul class=\"mole-list\">";
+          for (const m of moles.items) {
+            moleHtml += "<li><b>" + esc(m.name) + "</b>（" + esc(m.position) + "）：" + esc(m.reason || "") + "</li>";
+          }
+          moleHtml += "</ul>";
+        }
+        $("moleNote").innerHTML = moleHtml;
+        $("moleNote").hidden = false;
+      } else {
+        $("moleNote").hidden = true;
+      }
+      tryonCard.hidden = false;
+    } else {
+      tryonCard.hidden = true;
+    }
+    report.hidden = false;
+    if (!keepView) report.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  function renderStyles(data) {
+    const list = data.styles || [];
+    const active = (data.makeup && data.makeup.style && data.makeup.style.key) || "";
+    if (!list.length) { $("switchCard").hidden = true; return; }
+    $("switchCount").textContent = list.length + " 套妆容原型 · 点击即重新上妆";
+    const st = data.makeup.style;
+    $("switchNote").textContent = st.switch_note
+      ? st.switch_note
+      : "当前是系统按你的五官数据最匹配的一套（匹配距 " + st.auto_distance + "）。下面按与你的脸的客观适配度排序，想看别的风格点一下即可换妆。";
+    $("styleGrid").innerHTML = list.map((s) => {
+      const cls = "style-chip" + (s.key === active ? " active" : "");
+      const badge = s.is_best ? '<span class="sc-best">最匹配</span>' : "";
+      const d = (s.distance == null ? "" : '<span class="sc-dist">距 ' + s.distance + "</span>");
+      return '<button type="button" class="' + cls + '" data-key="' + esc(s.key) + '">' +
+        '<span class="sc-top"><span class="sc-dot" style="background:' + esc(s.swatch) + '"></span>' +
+          '<span class="sc-name">' + esc(s.name) + "</span>" + badge + "</span>" +
+        '<span class="sc-tagline">' + esc(s.tagline) + "</span>" +
+        '<span class="sc-meta">' + esc(s.palette) + " · " + esc(s.occasion) + d + "</span>" +
+      "</button>";
+    }).join("");
+    $("switchCard").hidden = false;
+  }
+
+  async function switchStyle(key) {
+    if (styleBusy || !currentData) return;
+    styleBusy = true;
+    $("switchCard").classList.add("busy");
+    try {
+      const resp = await fetch("/api/restyle", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ style: key, strength: currentStrength })
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data.ok) { showError(data.error || "切换风格失败。"); return; }
+      currentData = data;
+      render(data, true);
+      $("tryonCard").scrollIntoView({ behavior: "smooth", block: "center" });
+    } catch (err) {
+      showError("切换风格时无法连接服务：" + err.message);
+    } finally {
+      styleBusy = false;
+      $("switchCard").classList.remove("busy");
+    }
+  }
+
+  strengthRange.addEventListener("input", () => {
+    const v = Number(strengthRange.value);
+    currentStrength = v / 100.0;
+    $("strengthValue").textContent = v === 0 ? "素颜" : (v < 45 ? "淡妆" : (v < 85 ? "自然妆" : (v <= 110 ? "精致妆" : "浓妆")));
+    clearTimeout(strengthTimer);
+    strengthTimer = setTimeout(async () => {
+      try {
+        const resp = await fetch("/api/rerender", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ strength: v / 100.0 })
+        });
+        const d = await resp.json();
+        if (d.ok && d.makeup_preview) {
+          $("afterImg").src = d.makeup_preview;
+          $("downloadMakeup").href = d.makeup_preview;
+          if (currentData) currentData.makeup_preview = d.makeup_preview;
+        }
+      } catch (err) { /* 忽略调节过程中的网络抖动 */ }
+    }, 120);
+  });
+
+  // 事件绑定
+  dropzone.addEventListener("click", (e) => {
+    if (e.target.closest("button") || e.target.closest("a")) return;
+    fileInput.click();
+  });
+  dropzone.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); fileInput.click(); }
+  });
+  $("btnPick").addEventListener("click", (e) => { e.stopPropagation(); fileInput.click(); });
+  $("btnPaste").addEventListener("click", (e) => { e.stopPropagation(); pasteFromClipboard(); });
+  $("btnCamera").addEventListener("click", (e) => { e.stopPropagation(); cameraInput.click(); });
+  fileInput.addEventListener("change", () => { handleImageFile(fileInput.files[0]); fileInput.value = ""; });
+  cameraInput.addEventListener("change", () => { handleImageFile(cameraInput.files[0]); cameraInput.value = ""; });
+
+  ["dragenter", "dragover"].forEach((ev) => dropzone.addEventListener(ev, (e) => {
+    e.preventDefault(); dropzone.classList.add("dragover");
+  }));
+  ["dragleave", "drop"].forEach((ev) => dropzone.addEventListener(ev, (e) => {
+    e.preventDefault(); dropzone.classList.remove("dragover");
+  }));
+  dropzone.addEventListener("drop", (e) => {
+    const f = e.dataTransfer && e.dataTransfer.files[0];
+    if (f) handleImageFile(f);
+  });
+  document.addEventListener("paste", (e) => {
+    const items = e.clipboardData && e.clipboardData.items;
+    if (!items) return;
+    for (const it of items) {
+      if (it.type.startsWith("image/")) {
+        handleImageFile(it.getAsFile());
+        break;
+      }
+    }
+  });
+  $("styleGrid").addEventListener("click", (e) => {
+    const chip = e.target.closest(".style-chip");
+    if (chip && chip.dataset.key) switchStyle(chip.dataset.key);
+  });
+  $("palette").addEventListener("click", (e) => {
+    const sw = e.target.closest(".swatch");
+    if (!sw) return;
+    const hex = sw.dataset.hex;
+    if (navigator.clipboard) navigator.clipboard.writeText(hex).catch(() => {});
+    const el = sw.querySelector(".swatch-hex");
+    const old = el.textContent;
+    el.textContent = "已复制 ✓";
+    setTimeout(() => { el.textContent = old; }, 1200);
+  });
+  $("btnExport").addEventListener("click", () => {
+    if (!currentData) return;
+    const clean = Object.assign({}, currentData);
+    delete clean.annotated_image;
+    delete clean.makeup_preview;
+    const blob = new Blob([JSON.stringify(clean, null, 2)], { type: "application/json;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "面部分析与妆容报告.json";
+    a.click();
+    URL.revokeObjectURL(a.href);
+  });
+  $("btnPrint").addEventListener("click", () => window.print());
+  $("btnReset").addEventListener("click", () => {
+    currentData = null; lastDataUrl = null; currentStrength = 1.1;
+    report.hidden = true; previewCard.hidden = true; tryonCard.hidden = true;
+    $("profileCard").hidden = true; $("switchCard").hidden = true; clearError();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  });
+
+  // ---- 进入画面 ----
+  (function () {
+    const splash = $("splash"), enter = $("splashEnter"), replay = $("splashReplay");
+    if (!splash || !enter) return;
+    const root = document.documentElement;
+    let entered = false;
+
+    function enterStudio() {
+      if (entered) return;
+      entered = true;
+      try { sessionStorage.setItem("fs_entered", "1"); } catch (e) { /* 隐私模式下忽略 */ }
+      root.classList.remove("splash-active");
+      splash.classList.add("leaving");
+      setTimeout(() => {
+        splash.style.display = "none";
+        root.classList.add("no-splash");
+      }, 600);
+    }
+    function replaySplash(e) {
+      if (e) e.preventDefault();
+      try { sessionStorage.removeItem("fs_entered"); } catch (err) { /* noop */ }
+      splash.style.display = "";
+      splash.classList.remove("leaving");
+      root.classList.remove("no-splash");
+      root.classList.add("splash-active");
+      entered = false;
+      // 重新播放入场与描线动画
+      try {
+        splash.getAnimations({ subtree: true }).forEach((a) => { a.cancel(); a.play(); });
+      } catch (err) { /* 老浏览器静态显示即可 */ }
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+    enter.addEventListener("click", enterStudio);
+    if (replay) replay.addEventListener("click", replaySplash);
+    document.addEventListener("keydown", (e) => {
+      if (!root.classList.contains("splash-active")) return;
+      if (e.key === "Enter" || e.key === " " || e.key === "Escape") {
+        e.preventDefault();
+        enterStudio();
+      }
+    });
+  })();
+})();
+</script>
+</body>
 </html>
